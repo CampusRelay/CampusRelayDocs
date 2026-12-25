@@ -26,3 +26,6 @@ yarn-error.log*
 next-env.d.ts
 artifacts-docs-credentials.tmp
 build.log
+
+/content/docs/Web/MDX 语法示例.mdx
+.obsidian/

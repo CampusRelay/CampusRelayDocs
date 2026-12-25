@@ -1,4 +1,4 @@
-name: Deploy Docs Site
+﻿name: Deploy Docs Site
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund --include=optional
       - name: Build Next.js site
         run: npm run build
       - name: Prepare standalone bundle

@@ -3,8 +3,9 @@ import { MDXEditor, headingsPlugin, listsPlugin, quotePlugin, thematicBreakPlugi
 
 export default function MdxEditor({ markdown, onChange }: { markdown: string; onChange: (value: string) => void }) {
   return (
-    <div className="rounded-xl border bg-fd-card p-2">
+    <div>
       <MDXEditor
+        className="docs-admin-mdxeditor dark-theme"
         markdown={markdown}
         onChange={onChange}
         contentEditableClassName="min-h-[420px] max-w-none focus:outline-none"

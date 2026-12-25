@@ -2,93 +2,102 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 
-const MdxEditor = dynamic(() => import('@/components/admin/MdxEditor'), { ssr: false, loading: () => <div className="p-6 text-fd-muted-foreground">正在加载可视化编辑器…</div> });
-type DocItem = { path: string; title: string };
+const MdxEditor = dynamic(() => import('@/components/admin/MdxEditor'), { ssr: false, loading: () => <div className="docs-admin-empty">正在加载可视化编辑器…</div> });
+type DocItem = { path: string; title: string; folder: string };
+type DocFolder = { path: string; title: string };
 type DocFile = { path: string; content: string; sha: string };
+type Heading = { level: number; text: string; line: number };
+const tick = String.fromCharCode(96);
 const snippets = [
   { label: '提示框 Callout', text: '\n<Callout type="info" title="提示">\n在这里填写提示内容。\n</Callout>\n' },
   { label: '步骤 Steps', text: '\n<Steps>\n<Step>\n### 第一步\n填写内容\n</Step>\n<Step>\n### 第二步\n填写内容\n</Step>\n</Steps>\n' },
   { label: '标签页 Tabs', text: '\n<Tabs items={[\'Windows\', \'网页端\']}>\n<Tab value="Windows">Windows 内容</Tab>\n<Tab value="网页端">网页端内容</Tab>\n</Tabs>\n' },
   { label: '折叠面板 Accordion', text: '\n<Accordion title="点击展开">\n这里填写内容。\n</Accordion>\n' },
   { label: '文件树 Files', text: '\n<Files>\n<File name="CampusRelayClient.App.exe" />\n</Files>\n' },
-  { label: '代码块 CodeBlock', text: '\n\u0060\u0060\u0060powershell\n# 在这里输入命令\n\u0060\u0060\u0060\n' },
+  { label: '代码块 CodeBlock', text: '\n' + tick.repeat(3) + 'powershell\n# 在这里输入命令\n' + tick.repeat(3) + '\n' },
 ];
+const folderRank = (path: string) => { const order = ['', 'guide', 'admin', 'client', 'help']; const i = order.indexOf(path); return i === -1 ? 99 : i; };
+function parseHeadings(value: string): Heading[] {
+  const lines = value.split(String.fromCharCode(10)); const result: Heading[] = [];
+  for (let i = 0; i < lines.length; i++) { let level = 0; while (level < lines[i].length && lines[i][level] === '#') level++; if (level >= 1 && level <= 4 && lines[i][level] === ' ') result.push({ level, text: lines[i].slice(level + 1).trim(), line: i }); }
+  return result;
+}
+function frontmatterTitle(value: string): string {
+  const lines = value.split(String.fromCharCode(10)); if (lines[0] !== '---') return '';
+  for (let i = 1; i < lines.length && lines[i] !== '---'; i++) { if (lines[i].startsWith('title:')) return lines[i].slice(6).trim().replace(/^['"]|['"]$/g, ''); }
+  return '';
+}
 
 export default function AdminPage() {
   const [auth, setAuth] = useState<boolean | null>(null);
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [pages, setPages] = useState<DocItem[]>([]);
-  const [current, setCurrent] = useState<DocFile | null>(null);
-  const [content, setContent] = useState('');
-  const [mode, setMode] = useState<'source' | 'visual'>('source');
-  const [newPath, setNewPath] = useState('');
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const loadPages = useCallback(async () => {
-    const response = await fetch('/api/admin/pages');
-    if (response.ok) setPages((await response.json()).pages || []);
-  }, []);
+  const [password, setPassword] = useState(''); const [loginError, setLoginError] = useState('');
+  const [pages, setPages] = useState<DocItem[]>([]); const [folders, setFolders] = useState<DocFolder[]>([]);
+  const [current, setCurrent] = useState<DocFile | null>(null); const [content, setContent] = useState('');
+  const [mode, setMode] = useState<'source' | 'visual'>('source'); const [newPath, setNewPath] = useState('');
+  const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState(''); const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [activeHeading, setActiveHeading] = useState<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null); const editorContentRef = useRef<HTMLDivElement>(null);
+  const loadPages = useCallback(async () => { const response = await fetch('/api/admin/pages'); if (response.ok) { const data = await response.json(); setPages(data.pages || []); setFolders(data.folders || []); } }, []);
   useEffect(() => { fetch('/api/admin/session').then(r => r.json()).then(d => { setAuth(d.authenticated); if (d.authenticated) loadPages(); }); }, [loadPages]);
   async function login(event: React.FormEvent) {
-    event.preventDefault(); setLoginError('');
-    const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
-    const data = await response.json();
-    if (!response.ok) { setLoginError(data.error || '登录失败'); return; }
-    setPassword(''); setAuth(true); await loadPages();
+    event.preventDefault(); setLoginError(''); const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) }); const data = await response.json();
+    if (!response.ok) { setLoginError(data.error || '登录失败'); return; } setPassword(''); setAuth(true); await loadPages();
   }
-  async function logout() { await fetch('/api/admin/logout', { method: 'POST' }); setAuth(false); setCurrent(null); setPages([]); }
+  async function logout() { await fetch('/api/admin/logout', { method: 'POST' }); setAuth(false); setCurrent(null); setPages([]); setFolders([]); }
   async function openDoc(path: string) {
-    setMessage('正在读取…');
-    const response = await fetch('/api/admin/pages?path=' + encodeURIComponent(path));
-    if (!response.ok) { setMessage((await response.json()).error || '读取失败'); return; }
-    const doc = await response.json(); setCurrent(doc); setContent(doc.content); setNewPath(''); setMode('source'); setMessage('');
+    setMessage('正在读取…'); const response = await fetch('/api/admin/pages?path=' + encodeURIComponent(path)); if (!response.ok) { setMessage((await response.json()).error || '读取失败'); return; }
+    const doc = await response.json(); setCurrent(doc); setContent(doc.content); setNewPath(''); setMode('source'); setMessage(''); setActiveHeading(null);
   }
-  function startNew() { setCurrent(null); setNewPath('content/docs/new-page.mdx'); setContent('---\ntitle: 新文档\ndescription: \n---\n\n'); setMode('source'); setMessage('填写路径与内容后点击「保存并发布」。'); }
+  function startNew() { setCurrent(null); setNewPath('content/docs/new-page.mdx'); setContent('---\ntitle: 新文档\ndescription: \n---\n\n'); setMode('source'); setMessage('填写路径与内容后点击「保存并发布」，路径中的文件夹会自动归类。'); setActiveHeading(null); }
   async function save() {
-    const path = (current?.path || newPath).trim();
-    if (!path) { setMessage('请填写文档路径，例如 content/docs/guide/faq.mdx'); return; }
+    const path = (current?.path || newPath).trim(); if (!path) { setMessage('请填写文档路径，例如 content/docs/guide/faq.mdx'); return; }
     setBusy(true); setMessage('正在保存到 GitHub…');
-    try {
-      const response = await fetch('/api/admin/pages', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content, sha: current?.path === path ? current.sha : undefined }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || '保存失败');
-      setCurrent({ path, content, sha: data.sha }); setNewPath(''); await loadPages(); setMessage('已保存到 GitHub，正在自动构建并部署到 docs.orlyn.top（约 1–2 分钟）。');
-    } catch (error) { setMessage(error instanceof Error ? error.message : '保存失败'); }
-    finally { setBusy(false); }
+    try { const response = await fetch('/api/admin/pages', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content, sha: current?.path === path ? current.sha : undefined }) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || '保存失败'); setCurrent({ path, content, sha: data.sha }); setNewPath(''); await loadPages(); setMessage('已保存到 GitHub，正在自动构建并部署到 docs.orlyn.top（约 1–2 分钟）。'); }
+    catch (error) { setMessage(error instanceof Error ? error.message : '保存失败'); } finally { setBusy(false); }
   }
   async function remove() {
-    if (!current || !confirm('确定删除 ' + current.path + '？')) return;
-    setBusy(true);
+    if (!current || !confirm('确定删除「' + (currentTitle || current.path) + '」？')) return; setBusy(true);
     try { const response = await fetch('/api/admin/pages', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: current.path, sha: current.sha }) }); if (!response.ok) throw new Error((await response.json()).error || '删除失败'); setCurrent(null); setContent(''); await loadPages(); setMessage('已删除并开始自动部署。'); }
-    catch (error) { setMessage(error instanceof Error ? error.message : '删除失败'); }
-    finally { setBusy(false); }
+    catch (error) { setMessage(error instanceof Error ? error.message : '删除失败'); } finally { setBusy(false); }
   }
-  function insertSnippet(text: string) {
-    const el = textareaRef.current; const start = el?.selectionStart ?? content.length; const end = el?.selectionEnd ?? content.length;
-    setContent(content.slice(0, start) + text + content.slice(end));
-    requestAnimationFrame(() => { if (el) { el.selectionStart = el.selectionEnd = start + text.length; el.focus(); } });
+  function insertSnippet(text: string) { const el = textareaRef.current; const start = el?.selectionStart ?? content.length; const end = el?.selectionEnd ?? content.length; setContent(content.slice(0, start) + text + content.slice(end)); requestAnimationFrame(() => { if (el) { el.selectionStart = el.selectionEnd = start + text.length; el.focus(); } }); }
+  function jumpHeading(heading: Heading) {
+    setActiveHeading(heading.line);
+    if (mode === 'source') { requestAnimationFrame(() => { const el = textareaRef.current; if (!el) return; const lines = content.split(String.fromCharCode(10)); const before = lines.slice(0, heading.line).join(String.fromCharCode(10)); const lineStart = before.length; const lineText = lines[heading.line] || ''; const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24; el.scrollTo({ top: Math.max(0, heading.line * lineHeight - el.clientHeight / 3), behavior: 'smooth' }); el.setSelectionRange(lineStart, lineStart + lineText.length); el.focus({ preventScroll: true }); }); return; }
+    const nodes = editorContentRef.current?.querySelectorAll('h1,h2,h3,h4') || []; const match = Array.from(nodes).find(node => node.textContent?.trim() === heading.text); if (match) match.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+  const currentTitle = current ? (pages.find(p => p.path === current.path)?.title || frontmatterTitle(content) || current.path.split('/').pop()!.replace(/\.mdx$/, '')) : (newPath ? (frontmatterTitle(content) || '新建文档') : '');
+  const toc = parseHeadings(content);
+  const searchKey = search.trim().toLowerCase();
+  const grouped = (() => {
+    const map = new Map<string, DocItem[]>();
+    for (const page of pages) { if (searchKey && !(page.title + ' ' + page.path).toLowerCase().includes(searchKey)) continue; map.set(page.folder, [...(map.get(page.folder) || []), page]); }
+    return Array.from(map.entries()).sort((a, b) => folderRank(a[0]) - folderRank(b[0]) || a[0].localeCompare(b[0])).map(([path, items]) => ({ path, items, title: path ? (folders.find(f => f.path === path)?.title || path.split('/').pop()?.replaceAll('-', ' ') || path) : '总览' }));
+  })();
+  const dirty = current ? content !== current.content : !!newPath;
   const previewUrl = current ? '/docs' + current.path.slice('content/docs'.length).replace(/\.mdx$/, '').replace(/\/index$/, '') : null;
-  if (auth === null) return <div className="p-10 text-fd-muted-foreground">正在检查登录状态…</div>;
-  if (!auth) return (<main className="flex min-h-screen items-center justify-center p-6"><form onSubmit={login} className="w-full max-w-md rounded-2xl border bg-fd-card p-8 shadow-sm"><div className="text-sm font-semibold text-fd-primary">CampusRelay Docs</div><h1 className="mt-2 text-2xl font-bold">文档管理员登录</h1><p className="mt-2 text-sm text-fd-muted-foreground">登录后可在线编写教程并发布到 docs.orlyn.top。</p>{loginError && <p className="mt-4 rounded-lg bg-red-500/10 p-3 text-sm text-red-500">{loginError}</p>}<input type="password" autoFocus value={password} onChange={e => setPassword(e.target.value)} placeholder="管理员密码" className="mt-6 w-full rounded-xl border bg-transparent px-4 py-3 outline-none focus:border-fd-primary" /><button className="mt-4 w-full rounded-xl bg-fd-primary px-4 py-3 font-medium text-fd-primary-foreground" type="submit">登录管理后台</button></form></main>);
-  return (<main className="mx-auto max-w-7xl px-5 py-6"><header className="mb-5 flex items-center justify-between gap-4"><div><h1 className="text-2xl font-bold">CampusRelay 文档管理</h1><p className="text-sm text-fd-muted-foreground">保存后自动提交 GitHub main，并触发部署到 docs.orlyn.top。</p></div><div className="flex gap-2"><a href="/docs" className="rounded-lg border px-3 py-2 text-sm">查看文档站</a><button onClick={logout} className="rounded-lg border px-3 py-2 text-sm">退出</button></div></header>
-    <div className="grid gap-5 md:grid-cols-[280px_1fr]">
-      <aside className="rounded-2xl border bg-fd-card p-4"><div className="flex items-center justify-between"><h2 className="font-semibold">文档列表</h2><button onClick={startNew} className="rounded-lg bg-fd-primary px-2 py-1 text-xs text-fd-primary-foreground">新建</button></div><div className="mt-3 space-y-1">{pages.map(page => <button key={page.path} onClick={() => openDoc(page.path)} className={'block w-full rounded-lg px-2 py-2 text-left text-sm ' + (current?.path === page.path ? 'bg-fd-primary/10 text-fd-primary' : 'hover:bg-fd-muted')}>{page.path.slice('content/docs/'.length)}</button>)}</div></aside>
-      <section className="min-w-0 rounded-2xl border bg-fd-card p-4">
-        {!current && !newPath ? <p className="p-6 text-fd-muted-foreground">从左侧选择文档，或点击「新建」。</p> : (<>
-          <div className="flex flex-wrap items-center gap-2">
-            {current ? <code className="rounded bg-fd-muted px-2 py-1 text-sm">{current.path}</code> : <input value={newPath} onChange={e => setNewPath(e.target.value)} className="min-w-[330px] flex-1 rounded-lg border bg-transparent px-3 py-2 text-sm" placeholder="content/docs/guide/faq.mdx" />}
-            <button onClick={() => setMode(mode === 'source' ? 'visual' : 'source')} className="rounded-lg border px-3 py-2 text-sm">切换至{mode === 'source' ? '可视化' : 'MDX 源码'}模式</button>
-            <button disabled={busy} onClick={save} className="rounded-lg bg-fd-primary px-4 py-2 text-sm font-medium text-fd-primary-foreground disabled:opacity-50">{busy ? '处理中…' : '保存并发布'}</button>
-            {current && <button disabled={busy} onClick={remove} className="rounded-lg border border-red-400 px-3 py-2 text-sm text-red-500">删除</button>}
-            {current && previewUrl && <a href={previewUrl} target="_blank" className="rounded-lg border px-3 py-2 text-sm">打开文档</a>}
-          </div>
-          {mode === 'source' ? (<><p className="mt-3 text-xs text-fd-muted-foreground">源码模式支持所有 Fumadocs 组件；点击下方按钮可在光标处插入组件。</p><div className="mt-2 flex flex-wrap gap-2">{snippets.map(s => <button key={s.label} disabled={busy} onClick={() => insertSnippet(s.text)} className="rounded-full border px-3 py-1 text-xs hover:border-fd-primary">{s.label}</button>)}</div><textarea ref={textareaRef} value={content} onChange={e => setContent(e.target.value)} spellCheck={false} className="mt-3 min-h-[540px] w-full rounded-xl border bg-fd-background p-4 font-mono text-sm leading-6 outline-none focus:border-fd-primary" /></>) : (<><p className="mt-3 text-xs text-amber-500">可视化模式适合普通 Markdown；包含 Fumadocs 组件的文档请切回 MDX 源码模式编辑。</p><div className="mt-3"><MdxEditor markdown={content} onChange={setContent} /></div></>)}
-          {message && <p className="mt-3 rounded-lg bg-fd-muted p-3 text-sm">{message}</p>}
-        </>)}
+
+  if (auth === null) return <div className="docs-admin-empty">正在检查登录状态…</div>;
+  if (!auth) return (<div className="docs-admin-login-wrap"><form onSubmit={login} className="docs-admin-login"><div className="docs-admin-mark" style={{ width: 42, height: 42, borderRadius: 13, fontSize: 22 }}>C</div><h1>文档管理员登录</h1><p>CampusRelay Docs · 登录后可在线编辑教程，保存即自动发布到 docs.orlyn.top。</p>{loginError && <div className="docs-admin-error">{loginError}</div>}<input type="password" autoFocus value={password} onChange={e => setPassword(e.target.value)} placeholder="管理员密码" autoComplete="current-password" /><button type="submit">登录管理后台 →</button></form></div>);
+  return (<div>
+    <header className="docs-admin-topbar"><div className="docs-admin-brand"><span className="docs-admin-mark">C</span><div><strong>CampusRelay 文档管理</strong><small>Docs Control Center</small></div></div><div className="docs-admin-topnav"><span className="docs-admin-chip">系统在线</span><a className="docs-admin-link" href="https://docs.orlyn.top/docs" target="_blank">查看文档站 ↗</a><button onClick={logout} className="docs-admin-link" style={{ cursor: 'pointer' }}>退出</button></div></header>
+    <div className="docs-admin-layout">
+      <aside className="docs-admin-sidebar"><div className="docs-admin-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg><input value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索教程标题或路径…" /></div><div className="docs-admin-sidehead"><span>文档目录</span><button className="docs-admin-new" onClick={startNew}>＋ 新建文档</button></div>
+        {grouped.length === 0 && <p className="docs-admin-hint" style={{ padding: '10px 6px' }}>没有匹配的文档。</p>}
+        {grouped.map(group => { const isCollapsed = !searchKey && !!collapsed[group.path]; return <div className="docs-admin-folder" key={group.path}><button className="docs-admin-folderhead" onClick={() => setCollapsed({ ...collapsed, [group.path]: !isCollapsed })}><span className={'chev ' + (isCollapsed ? 'collapsed' : '')}>▾</span><span className="fold">▱</span><span>{group.title}</span><span className="count">{group.items.length}</span></button>{!isCollapsed && <div>{group.items.map(page => <button key={page.path} title={page.path} onClick={() => openDoc(page.path)} className={'docs-admin-doc ' + (current?.path === page.path ? 'active' : '')}>{page.title}</button>)}</div>}</div>; })}
+      </aside>
+      <section className="docs-admin-main">
+        <div key={current?.path || 'new:' + newPath} className="docs-admin-page-enter">
+          <div className="docs-admin-dochead"><div><p className="docs-admin-kicker">{current ? '正在编辑' : newPath ? '新建文档' : '文档管理'}</p><h1>{currentTitle || '从左侧选择一篇文档'}</h1>{current && <p className="docs-admin-docpath">{current.path}</p>}{!current && newPath && <input value={newPath} onChange={e => setNewPath(e.target.value)} className="docs-admin-textarea" style={{ minHeight: 38, height: 38, padding: '8px 11px', marginTop: 9, fontSize: 12 }} placeholder="content/docs/guide/faq.mdx" />}</div>{current && <span className={'docs-admin-badge ' + (dirty ? 'dirty' : 'saved')}>{dirty ? '● 未保存' : '✓ 已保存'}</span>}</div>
+          {!current && !newPath ? <div className="docs-admin-empty">在左侧文档目录中选择教程开始编辑。<br />想新增内容？点击「新建文档」，路径包含文件夹即可自动归类。</div> : (<>
+            <div className="docs-admin-controls"><div className="docs-admin-segment"><button className={mode === 'source' ? 'active' : ''} onClick={() => setMode('source')}>MDX 源码</button><button className={mode === 'visual' ? 'active' : ''} onClick={() => setMode('visual')}>可视化编辑</button></div><span style={{ flex: 1 }} /><button disabled={busy} onClick={save} className="docs-admin-btn primary">{busy ? '处理中…' : '保存并发布'}</button>{current && <a className="docs-admin-btn" href={previewUrl ?? '/docs'} target="_blank">打开文档 ↗</a>}{current && <button disabled={busy} onClick={remove} className="docs-admin-btn danger">删除</button>}</div>
+            <div className="docs-admin-editor" ref={editorContentRef}>{mode === 'source' ? (<><p className="docs-admin-hint">源码模式支持全部 Fumadocs 组件。点击组件胶囊可在光标处插入；保存后自动构建部署。</p><div className="docs-admin-chips">{snippets.map(s => <button key={s.label} disabled={busy} onClick={() => insertSnippet(s.text)} className="docs-admin-chipbtn">{s.label}</button>)}</div><textarea ref={textareaRef} value={content} onChange={e => setContent(e.target.value)} spellCheck={false} className="docs-admin-textarea" /></>) : (<><p className="docs-admin-hint">可视化模式适合纯 Markdown 编辑；包含 Fumadocs 组件的文档会切回 MDX 源码模式以保证组件不丢失。</p><div className="docs-admin-mdxeditor-wrap"><MdxEditor markdown={content} onChange={setContent} /></div></>)}</div>
+            {message && <div className="docs-admin-message">{message}</div>}
+          </>)}
+        </div>
       </section>
+      <aside className="docs-admin-toc"><h2>本页目录</h2>{toc.length ? toc.map(h => <button key={h.line} className={(h.level >= 2 ? 'lv' + h.level : '') + (activeHeading === h.line ? ' active' : '')} onClick={() => jumpHeading(h)}>{h.text}</button>) : <button onClick={() => setMode('source')}>暂无目录</button>}</aside>
     </div>
-  </main>);
+  </div>);
 }

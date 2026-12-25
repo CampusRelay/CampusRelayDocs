@@ -6,6 +6,9 @@ const withMDX = createMDX();
 const config = {
   output: 'standalone',
   reactStrictMode: true,
+  async redirects() {
+    return [{ source: '/', destination: '/docs', permanent: false }];
+  },
   async rewrites() {
     return [
       { source: '/docs/:path*.md', destination: '/llms.mdx/docs/:path*.md' },

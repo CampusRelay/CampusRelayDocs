@@ -10,7 +10,7 @@ async function authorized() {
 export async function GET(request: Request) {
   const denied = await authorized(); if (denied) return denied;
   const path = new URL(request.url).searchParams.get('path');
-  try { return path ? NextResponse.json(await getDoc(path)) : NextResponse.json({ pages: await listDocs() }); }
+  try { return path ? NextResponse.json(await getDoc(path)) : NextResponse.json(await listDocs()); }
   catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : '读取文档失败' }, { status: 502 }); }
 }
 export async function PUT(request: Request) {

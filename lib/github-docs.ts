@@ -27,9 +27,8 @@ export async function listDocs(): Promise<{ pages: DocListItem[]; folders: DocFo
   const docs = (data.tree || []).filter((item: any) => item.type === 'blob' && item.path.startsWith('content/docs/') && item.path.endsWith('.mdx')).map((item: any) => item.path).sort();
   const metas = (data.tree || []).filter((item: any) => item.type === 'blob' && item.path.startsWith('content/docs/') && item.path.endsWith('/meta.json')).map((item: any) => item.path);
   async function readText(file: string) {
-    const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + BRANCH + '/' + encodePath(file), { headers: { Authorization: 'Bearer ' + token() }, cache: 'no-store' });
-    if (!response.ok) throw new Error('RAW ' + response.status);
-    return response.text();
+    const data = await github('/repos/' + REPO + '/contents/' + encodePath(file) + '?ref=' + BRANCH);
+    return Buffer.from(String(data.content || ''), 'base64').toString('utf8');
   }
   const pages = await Promise.all(docs.map(async (file: string) => {
     let title = ''; try { const text = await readText(file); const fm = text.match(/^---\s*\n([\s\S]*?)\n---/); const match = fm?.[1].match(/^title:\s*(.+)$/m); title = match?.[1].trim().replace(/^['"]|['"]$/g, '') || ''; } catch {}

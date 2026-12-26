@@ -1,4 +1,4 @@
 {
     "title": "网页端(教师端)教程",
-    "pages": ["start","sign_up"]
+    "pages": ["start","sign_up","school_manager","server_manager"]
 }

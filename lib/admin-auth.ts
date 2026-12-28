@@ -194,6 +194,18 @@ export async function requirePermission(
   return { identity };
 }
 
+/** 满足其中任意一项能力即可放行（例如读文档：编辑、提交、审核都能读）。 */
+export async function requireAnyPermission(
+  keys: string[],
+): Promise<{ identity: AdminIdentity; response?: undefined } | { identity?: undefined; response: NextResponse }> {
+  const identity = await getAdminIdentity();
+  if (!identity) return { response: NextResponse.json({ error: '请先登录管理员' }, { status: 401 }) };
+  if (!keys.some((key) => hasPermission(identity.permissions, key))) {
+    return { response: NextResponse.json({ error: '当前账号没有该操作权限' }, { status: 403 }) };
+  }
+  return { identity };
+}
+
 export function clearSessionCookie(response: NextResponse): NextResponse {
   response.cookies.set(ADMIN_COOKIE, '', { ...adminCookieOptions, maxAge: 0 });
   return response;

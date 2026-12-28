@@ -66,3 +66,16 @@
 .docs-admin-inline-input { margin:6px 0 2px; }
 .docs-admin-field input:focus, .docs-admin-inline-input:focus { border-color:#6778ee; box-shadow:0 0 0 3px rgba(92,109,235,.12); }
 @media (max-width:980px) { .docs-admin-accounts-grid { grid-template-columns:1fr; } .docs-admin-accounts { padding:18px 0 40px; } .docs-admin-setup { width:calc(100% - 24px); } }
+
+/* ---- 普通成员与改动审核 ---- */
+.docs-admin-role-picker { display:flex; gap:8px; margin:0 0 12px; }
+.docs-admin-role-picker button { flex:1; padding:8px 10px; border:1px solid rgba(132,154,201,.2); border-radius:10px; background:rgba(19,30,47,.5); color:#9fb0cc; font-size:12px; cursor:pointer; }
+.docs-admin-role-picker button.on { border-color:rgba(114,132,255,.65); background:rgba(88,104,255,.16); color:#e5edff; }
+.docs-admin-review-tabs { display:flex; gap:8px; margin:0 0 12px; }
+.docs-admin-review-tabs button { padding:7px 12px; border:1px solid rgba(132,154,201,.18); border-radius:999px; background:rgba(19,30,47,.5); color:#9fb0cc; font-size:12px; cursor:pointer; }
+.docs-admin-review-tabs button.on { border-color:rgba(114,132,255,.6); background:rgba(88,104,255,.16); color:#e5edff; }
+.docs-admin-diff { max-height:340px; overflow:auto; margin:0 0 14px; padding:10px 12px; border:1px solid rgba(133,154,203,.14); border-radius:12px; background:rgba(8,14,24,.75); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.65; color:#c7d4ea; }
+.docs-admin-diff-line { display:flex; gap:8px; white-space:pre-wrap; word-break:break-word; }
+.docs-admin-diff-line .zero { color:#4b5a72; }
+.docs-admin-diff-line .minus { color:#f19a9a; }
+.docs-admin-diff-line .plus { color:#9ce0c4; }

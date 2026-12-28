@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { isAdminAuthenticated } from '@/lib/admin-auth';
+import { requirePermission } from '@/lib/admin-auth';
 import { deleteDoc, getDoc, listDocs, normalizeDocPath, saveDoc } from '@/lib/github-docs';
 export const runtime = 'nodejs';
 
 async function authorized() {
-  if (!(await isAdminAuthenticated())) return NextResponse.json({ error: '请先登录管理员' }, { status: 401 });
-  return null;
+  const auth = await requirePermission('docs.edit');
+  return auth.response ?? null;
 }
 export async function GET(request: Request) {
   const denied = await authorized(); if (denied) return denied;

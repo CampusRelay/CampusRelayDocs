@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { ADMIN_COOKIE, adminCookieOptions, getAdminIdentity } from '@/lib/admin-auth';
+import {ADMIN_COOKIE, adminCookieOptions, getAdminIdentity } from '@/lib/admin-auth';
+import { recordAudit } from '@/lib/audit-store';
 import { createSessionToken, hashPassword, validatePassword, verifyPassword } from '@/lib/admin-crypto';
 import { findAdmin, loadAdmins, saveAdmins } from '@/lib/admin-store';
 
@@ -28,6 +29,15 @@ export async function POST(request: Request) {
   account.sessionVersion = (account.sessionVersion || 1) + 1;
   account.updatedAt = new Date().toISOString();
   await saveAdmins(doc, sha, `docs(admin): change own password by ${account.username}`);
+  void recordAudit({
+    actor: account.username,
+    actorName: account.displayName,
+    actorRole: account.role,
+    action: 'admin.password',
+    target: account.username,
+    detail: '修改自己的密码，其他设备登录已失效',
+    status: 'ok',
+  });
 
   const response = NextResponse.json({ ok: true, message: '密码已更新，其他设备上的登录已失效' });
   response.cookies.set(ADMIN_COOKIE, createSessionToken({

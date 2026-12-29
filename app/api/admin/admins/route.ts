@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { ADMIN_COOKIE, adminCookieOptions, getAdminIdentity, requirePermission, type AdminIdentity } from '@/lib/admin-auth';
+import {ADMIN_COOKIE, adminCookieOptions, getAdminIdentity, requirePermission, type AdminIdentity } from '@/lib/admin-auth';
+import { recordAudit } from '@/lib/audit-store';
 import { createSessionToken } from '@/lib/admin-crypto';
 import { hashPassword, validatePassword } from '@/lib/admin-crypto';
 import { ADMIN_STORE_PATH, findAdmin, loadAdmins, publicAdmin, saveAdmins, type AdminDocument } from '@/lib/admin-store';
-import { ALL_PERMISSIONS, DEFAULT_ADMIN_PERMISSIONS, DEFAULT_MEMBER_PERMISSIONS, missingPermissions, normalizePermissions, roleRank, type AdminRole } from '@/lib/admin-permissions';
+import { ALL_PERMISSIONS, DEFAULT_ADMIN_PERMISSIONS, DEFAULT_MEMBER_PERMISSIONS, missingPermissions, normalizePermissions, roleLabel, roleRank, type AdminRole } from '@/lib/admin-permissions';
 
 export const runtime = 'nodejs';
 
@@ -99,6 +100,16 @@ export async function POST(request: Request) {
   });
 
   await commit(doc, sha, `docs(admin): create ${role} ${username} by ${actor.username}`);
+  void recordAudit({
+    actor: actor.username,
+    actorName: actor.displayName,
+    actorRole: actor.bootstrap ? 'super' : actor.role,
+    action: 'admin.create',
+    target: username,
+    detail: `创建${roleLabel(role)} · 权限 ${permissions.join(', ') || '无'}`,
+    status: 'ok',
+    meta: { role, permissions: permissions.join(',') },
+  });
   const created = findAdmin(doc, username)!;
   const response = NextResponse.json({ ok: true, admin: publicAdmin(created) }, { status: 201 });
 
@@ -169,6 +180,21 @@ export async function PATCH(request: Request) {
 
   const action = wantsRole ? 'role' : wantsPermissions ? 'permissions' : wantsPassword ? 'password' : wantsStatus ? 'status' : 'profile';
   await commit(doc, sha, `docs(admin): update ${target.username} (${action}) by ${actor.username}`);
+  const changes: string[] = [];
+  if (wantsPermissions) changes.push('权限改为 ' + (target.permissions.join(', ') || '无'));
+  if (wantsPassword) changes.push('重置密码');
+  if (wantsStatus) changes.push(target.status === 'disabled' ? '停用账号' : '启用账号');
+  if (wantsName) changes.push('修改显示名');
+  void recordAudit({
+    actor: actor.username,
+    actorName: actor.displayName,
+    actorRole: actor.bootstrap ? 'super' : actor.role,
+    action: 'admin.update',
+    target: target.username,
+    detail: changes.join('；') || action,
+    status: 'ok',
+    meta: { action, role: target.role, status: target.status },
+  });
 
   return NextResponse.json({ ok: true, admin: publicAdmin(target), relogin: isSelf && wantsPassword });
 }
@@ -190,6 +216,16 @@ export async function DELETE(request: Request) {
 
   doc.admins = doc.admins.filter((item) => item.username !== username);
   await commit(doc, sha, `docs(admin): remove admin ${username} by ${actor.username}`);
+  void recordAudit({
+    actor: actor.username,
+    actorName: actor.displayName,
+    actorRole: actor.bootstrap ? 'super' : actor.role,
+    action: 'admin.remove',
+    target: username,
+    detail: `删除账号（原角色 ${target.role === 'admin' ? '普通管理员' : '超级管理员'}）`,
+    status: 'ok',
+    meta: { role: target.role },
+  });
   return NextResponse.json({ ok: true, username });
 }
 

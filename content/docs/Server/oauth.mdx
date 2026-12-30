@@ -1,0 +1,203 @@
+---
+title: OAuth 授权中心（第三方应用接入）
+description: 让学校自建系统、小程序或桌面应用用 CR 账号登录，按角色拿到授权范围内的接口访问能力。
+---
+
+# OAuth 授权中心
+
+CampusRelay 自己就是授权服务器。第三方应用不需要再去接 GitHub 之类的第三方身份提供方：把用户带到 CR 的同意页，用户用 **CR 账号**点一次「授权」，应用就能拿到 access token。
+
+<Callout type="info" title="这套接口是给谁用的？">
+给需要「用 CR 账号登录」或「读取学校数据」的应用开发者。普通老师和管理员不需要看这一页。
+</Callout>
+
+<Callout type="warn" title="文档正在编写">
+当前页面覆盖授权流程、端点、权限范围和常见错误。示例代码会随接入方反馈继续补充，接口细节以服务端实际返回为准。
+</Callout>
+
+## 一、能力概览
+
+- 授权码流程 + PKCE（只支持 `S256`），适合有后端的应用，也支持纯前端应用
+- access token 15 分钟有效，refresh token 30 天有效且每次刷新都轮换
+- 申请 `openid` 范围时额外返回 `id_token`，兼容标准 OIDC 客户端
+- 权限按用户在该校的角色自动裁剪：老师申请审计日志不会拿到，不会越权
+- 所有授权、签发、刷新、撤销都写进 CR 的操作审计
+
+## 二、开始之前
+
+1. 应用需要有一个 **https 回调地址**（例如 `https://app.example.com/callback`）。
+2. 确认回调地址所在的域名归你所有：把 CR 给你的校验文本放到
+   `https://你的域名/.well-known/campusrelay-oauth-verify.txt`。
+3. 找 **服务器管理员** 在 CR 后台登记客户端，拿到 `client_id` 和 `client_secret`。
+
+<Callout type="warn" title="client_secret 只显示一次">
+登记成功或轮换密钥时，`client_secret` 只会返回一次，请立刻存进服务端的环境变量或密钥管理。丢失只能重新轮换。
+</Callout>
+
+## 三、授权流程
+
+```text
+你的应用                 用户浏览器                CR 授权中心
+   |  跳转 /oauth/authorize  |                        |
+   |------------------------>|----------------------->|  校验客户端、回调地址、scope
+   |                         |  同意页（已登录直接放行） |
+   |                         |<-----------------------|
+   |                         |  点击「授权」            |
+   |                         |----------------------->|  发放一次性授权码（60 秒）
+   |  回到 callback?code=...&state=...                |
+   |<------------------------|<-----------------------|
+   |  POST /oauth/token（code + code_verifier）        |
+   |------------------------------------------------->|  校验 PKCE，核销授权码
+   |  access_token / refresh_token / id_token         |
+   |<-------------------------------------------------|
+```
+
+### 第 1 步：把用户送到同意页
+
+```text
+https://cr.orlyn.top/oauth/authorize
+  ?client_id=你的 client_id
+  &redirect_uri=https://app.example.com/callback
+  &response_type=code
+  &scope=openid profile.read school.read
+  &state=随机字符串（至少 8 位，回来后必须核对）
+  &code_challenge=PKCE 的 S256 challenge
+  &code_challenge_method=S256
+```
+
+- `state` 必填，用来防 CSRF，回调时要和自己存的值逐字比对。
+- `code_challenge` 由随机 `code_verifier` 做 SHA-256 再 base64url 得到；`code_verifier` 自己留着，换 token 时要用。
+- 如果用户还没登录 CR，会自动跳登录页；登录后回到同意页。
+- 已经授权过同样的范围时不会再弹窗，直接带 `code` 回来。
+
+### 第 2 步：用授权码换令牌
+
+```bash
+curl -X POST https://cr.orlyn.top/oauth/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=authorization_code \
+  -d code="$CODE" \
+  -d redirect_uri=https://app.example.com/callback \
+  -d code_verifier="$CODE_VERIFIER"
+```
+
+返回示例：
+
+```json
+{
+  "access_token": "eyJhbGciOiJSUzI1NiIs...",
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "refresh_token": "crrt_...",
+  "scope": "openid profile.read school.read",
+  "school_id": 12,
+  "id_token": "eyJhbGciOiJSUzI1NiIs..."
+}
+```
+
+<Callout type="info" title="授权码只能用一次">
+授权码 60 秒后失效、只能核销一次。同一个码再次出现会被当成泄露处理，CR 会顺手清掉该用户在该应用下还没用的授权码。
+</Callout>
+
+### 第 3 步：读取用户信息
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" https://cr.orlyn.top/oauth/userinfo
+```
+
+```json
+{
+  "sub": "42",
+  "username": "teacher01",
+  "display_name": "张老师",
+  "school_id": 12,
+  "school_name": "示例中学",
+  "role": "teacher",
+  "scopes": ["profile.read", "school.read"],
+  "is_platform_admin": false
+}
+```
+
+### 第 4 步：刷新令牌
+
+```bash
+curl -X POST https://cr.orlyn.top/oauth/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=refresh_token \
+  -d refresh_token="$REFRESH_TOKEN"
+```
+
+每次刷新都会返回新的 refresh token，旧的立即作废。**旧的 refresh token 再被使用会被判定为重放**，CR 会撤销整条登录链，用户需要重新授权。
+
+## 四、权限范围（scope）
+
+| scope | 能做什么 | 学校所有者 | 学校管理员 | 教师 | 学生 | 平台管理员 |
+| --- | --- | :-: | :-: | :-: | :-: | :-: |
+| `profile.read` | 读取本人资料 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `school.read` | 读取学校基本信息 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `school.members.read` | 读取学校成员列表 | ✅ | ✅ |  |  | ✅ |
+| `classroom.read` | 读取班级 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `classroom.write` | 新建/修改班级 | ✅ | ✅ |  |  |  |
+| `device.read` | 读取设备 | ✅ | ✅ |  |  | ✅ |
+| `device.command` | 对设备下发指令 | ✅ |  |  |  |  |
+| `message.send` | 发送通知 | ✅ | ✅ | ✅ |  |  |
+| `audit.read` | 读取审计日志 | ✅ |  |  |  | ✅ |
+| `openid` | OIDC 身份（返回 id_token） | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+- 申请了用户角色没有的范围：同意页会提示「本次不会授予」，签发时再按当时的权限裁剪一次；一条都不剩时直接拒绝授权。
+- 应用能申请的范围上限，在登记客户端时就由服务器管理员设定，申请的 scope 必须是登记范围的子集。
+
+## 五、标准端点
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/oauth/authorize` | 同意页 |
+| POST | `/oauth/authorize/decision` | 同意页表单提交（浏览器内部使用） |
+| POST | `/oauth/token` | 换令牌 / 刷新 / 服务端凭据 |
+| POST | `/oauth/introspect` | 查询某个 token 是否仍然有效 |
+| POST | `/oauth/revoke` | 撤销 access 或 refresh token |
+| GET | `/oauth/userinfo` | 读取当前用户信息 |
+| GET | `/oauth/jwks.json` | 公钥集，用来验证 id_token / access token 签名 |
+| GET | `/.well-known/openid-configuration` | OIDC 发现文档 |
+| GET | `/.well-known/oauth-authorization-server` | 授权服务器元数据 |
+
+支持 `client_secret_basic`（推荐）与 `client_secret_post` 两种客户端认证方式。
+
+<Callout type="info" title="标准 OIDC 客户端可以直接填地址">
+用 NextAuth、Auth.js、OIDC 中间件这类库时，issuer 填 `https://cr.orlyn.top` 即可，其余端点会自动从发现文档读取。
+</Callout>
+
+## 六、验证令牌
+
+- **推荐**：用 `/oauth/jwks.json` 拿公钥在本地验签，不依赖每次请求都问 CR。
+- 也可以调用 `/oauth/introspect` 交给 CR 判断，返回 `{"active": true, ...}` 表示有效。
+- `access_token` 里带 `school_id`、`role`、`scope`，可以据此做本地的权限判断；但用户的角色可能被管理员改动，重要操作仍应在服务端复核。
+
+## 七、常见错误
+
+| 错误码 | 含义 | 怎么处理 |
+| --- | --- | --- |
+| `invalid_client` | 客户端凭据不对或密钥已轮换 | 检查 `client_id`/`client_secret`，必要时请管理员轮换密钥 |
+| `invalid_grant` | 授权码或 refresh token 无效、过期、已使用 | 重新走授权流程；refresh 重放会撤销整条链 |
+| `invalid_scope` | 申请的 scope 超出登记范围 | 在登记范围内调整申请 |
+| `access_denied` | 用户点了取消，或没有任何可用权限 | 提示用户重新授权 |
+| `invalid_request` | 缺 `state`、缺 PKCE、回调地址不匹配 | 按提示补齐参数；回调地址必须与登记值逐字一致 |
+| `unsupported_grant_type` | 用了不支持的授权类型 | 只支持 `authorization_code`、`refresh_token`、`client_credentials` |
+
+回调地址不匹配时 CR 会直接显示错误页，**不会跳转到任何地址**——这是为了避免应用被用来做钓鱼跳板，属预期行为。
+
+## 八、安全建议
+
+1. `client_secret` 只放服务端，绝不写进前端代码或移动端包里；纯前端应用请用 `public` 类型 + PKCE。
+2. `state` 每次授权都重新生成，回调时校验一次即丢弃。
+3. 不要把 access token 存进 localStorage；优先放 HttpOnly Cookie 或服务端会话。
+4. 收到 `invalid_grant` 时不要自动重试同一个 refresh token，直接重新走授权。
+5. 用户被你方系统登出时，顺手调用 `/oauth/revoke` 撤销令牌。
+
+## 九、当前限制
+
+- 暂不支持单点登出（`end_session_endpoint`），登出只在应用侧生效。
+- 暂不支持动态客户端注册，客户端必须由服务器管理员在 CR 后台登记。
+- 若 CR 未配置 RSA 私钥，令牌使用 HS256 签名，此时 `/oauth/jwks.json` 返回空数组，只能用 `/oauth/introspect` 校验。
+
+需要接入时把应用名称、回调地址、需要的 scope 发给服务器管理员即可。

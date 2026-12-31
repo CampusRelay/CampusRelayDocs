@@ -194,10 +194,4 @@ curl -X POST https://cr.orlyn.top/oauth/token \
 4. 收到 `invalid_grant` 时不要自动重试同一个 refresh token，直接重新走授权。
 5. 用户被你方系统登出时，顺手调用 `/oauth/revoke` 撤销令牌。
 
-## 九、当前限制
-
-- 暂不支持单点登出（`end_session_endpoint`），登出只在应用侧生效。
-- 暂不支持动态客户端注册，客户端必须由服务器管理员在 CR 后台登记。
-- 若 CR 未配置 RSA 私钥，令牌使用 HS256 签名，此时 `/oauth/jwks.json` 返回空数组，只能用 `/oauth/introspect` 校验。
-
 需要接入时把应用名称、回调地址、需要的 scope 发给服务器管理员即可。

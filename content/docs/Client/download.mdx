@@ -1,0 +1,101 @@
+---
+title: 下载与安装
+description: 下载教室端发行版、解压运行，并确认第一次启动能正常打开
+---
+
+# 下载与安装
+
+<Callout type="info" title="先弄清楚装在哪台电脑">
+  CampusRelay 教室端是 **Windows 桌面程序**，装在教室那台接屏幕的电脑上。
+  老师发通知用的网页端、手机都不需要安装任何东西。
+</Callout>
+
+## 系统要求
+
+| 项目 | 要求 |
+| :--- | :--- |
+| 操作系统 | Windows 10 或 Windows 11（64 位） |
+| 运行环境 | **无需另外安装 .NET**，发行包自带 .NET 8 运行环境 |
+| 网络 | 能访问校园网或外网，并能打开服务器地址（默认 `https://cr.orlyn.top`） |
+| 磁盘 | 压缩包约 70 MB（66.84 MiB，v1.2.3），解压后直接运行，无安装过程 |
+
+## 下载
+
+官方下载渠道有两个，任选其一：
+
+- **下载中心** [download.orlyn.top](https://download.orlyn.top)：推荐。页面顶部会显示当前最新版本号、文件大小与 SHA-256 校验值
+- **GitHub Releases** [CampusRelayClient 发行页](https://github.com/CampusRelay/CampusRelayClient/releases)：官方原始发布页
+
+当前最新版本是 **v1.2.3**（2026/12/26 发布），文件名格式固定为：
+
+```text
+CampusRelayClient-v1.2.3-win-x64.zip
+```
+
+<Callout type="warn" title="注意">
+  校验值（SHA-256）只在下载中心页面显示，下载后可自行核对，确认文件没下载完整；
+  解压不需要密码。文件名必须是以 `-win-x64.zip` 结尾，否则说明拿错了文件。
+</Callout>
+
+## 安装步骤
+
+<Steps>
+<Step>
+### 解压整个压缩包
+把 ZIP 解压到一个固定的目录，例如 `D:\CampusRelay`。
+**不要在压缩包预览里直接双击 exe 运行**，也不要把 `CampusRelayClient.App.exe` 单独拷出来，
+因为客户端自动更新是把新文件直接覆盖到程序目录的，目录结构被打散后就升级不上去了。
+</Step>
+
+<Step>
+### 双击运行
+在解压出来的目录里双击 **`CampusRelayClient.App.exe`**。
+首次打开是主窗口，顶部状态显示 **尚未连接**，右下角会出现托盘图标。
+</Step>
+
+<Step>
+### 完成首次配置
+切到 **设置 → 连接与教室绑定**，填服务器地址、设备安装码和班级名称，点「连接并绑定」。
+这一步需要向学校管理员要一个 6 位一次性安装码，完整流程见 [客户端基础配置](./basic_config)。
+</Step>
+
+<Step>
+### 保持后台运行
+配置完成后直接点窗口右上角关闭即可，程序会隐藏到系统托盘继续接收通知；
+在托盘图标上右键可以选择「显示教室端」或「退出」。
+</Step>
+</Steps>
+
+<Callout>
+  如果希望教室电脑开机后自动上线，在 **设置 → 提醒与启动** 勾选「开机启动」，
+  它写的是当前登录用户的开机启动项，不需要管理员权限。
+</Callout>
+
+<Callout type="warn" title="如果 Windows 弹出拦截提示">
+  客户端目前**没有做代码签名**，第一次运行可能弹出蓝色的「Windows 已保护你的电脑」。
+  点「更多信息」→「仍要运行」即可正常启动，这不是病毒提示。
+</Callout>
+
+## 升级与自动更新
+
+- 客户端连接服务器后会自动检查最新版本，也可以在 **设置 → 客户端更新** 点「检查更新」
+- 有新版本时，下载会按「本站直链 → GitHub 官方 → 加速镜像」的顺序测速择优，某条线路失败会自动切换
+- 下载完成后按钮变成「重启并更新」，点击后程序会退出、覆盖程序目录并重新启动
+- 也可以手动下载新的 ZIP，解压后覆盖到同一个程序目录；**本机配置、消息记录不会丢**
+
+## 卸载与文件位置
+
+客户端是绿色免安装的，删除整个程序目录就相当于卸载：
+
+| 内容 | 位置 |
+| :--- | :--- |
+| 程序本体 | 你解压的那个目录（例如 `D:\CampusRelay`） |
+| 配置（服务器地址、设备身份、班级、音量与通知设置） | `%AppData%\CampusRelay\client-settings.json` |
+| 运行日志 | `%LocalAppData%\CampusRelay\logs\年-月\年-月-日.log` |
+| 本机消息记录 | `%LocalAppData%\CampusRelay\message-history.json` |
+| 下载中的更新包 | `%LocalAppData%\CampusRelay\updates\` |
+
+<Callout type="warn" title="彻底清空再重新绑定">
+  如果要换一台设备身份彻底重来，除了删除程序目录，还需要删掉 `%AppData%\CampusRelay\client-settings.json`，
+  否则客户端仍然会用旧的设备身份去连接。
+</Callout>

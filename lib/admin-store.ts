@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { ALL_PERMISSIONS } from '@/lib/admin-permissions';
+import { openJson, sealJson } from '@/lib/secret-box';
 
 export type AdminRole = 'super' | 'admin';
 
@@ -94,7 +95,7 @@ export async function loadAdmins(force = false): Promise<{ doc: AdminDocument; s
   if (USE_FILE_STORE) {
     try {
       const text = await readFile(FILE_PATH, 'utf8');
-      const doc = normalizeDocument(JSON.parse(text));
+      const doc = normalizeDocument(openJson(text, ADMIN_STORE_PATH));
       cache = { doc, sha: null, at: Date.now() };
       return { doc, sha: null };
     } catch (error) {
@@ -112,14 +113,15 @@ export async function loadAdmins(force = false): Promise<{ doc: AdminDocument; s
   }
   if (!response.ok) throw new Error('GitHub API ' + response.status + ': ' + (await response.text()).slice(0, 200));
   const data = await response.json();
-  const doc = normalizeDocument(JSON.parse(Buffer.from(String(data.content || ''), 'base64').toString('utf8')));
+  const doc = normalizeDocument(openJson(Buffer.from(String(data.content || ''), 'base64').toString('utf8'), ADMIN_STORE_PATH));
   cache = { doc, sha: typeof data.sha === 'string' ? data.sha : null, at: Date.now() };
   return { doc, sha: cache.sha };
 }
 
 /** 写入管理员配置；GitHub 模式用 sha 乐观锁，冲突时抛 AdminStoreConflictError。 */
 export async function saveAdmins(doc: AdminDocument, sha: string | null, message: string): Promise<string | null> {
-  const payload = JSON.stringify(doc, null, 2) + '\n';
+  // 公开仓库只放密文，避免密码哈希出现在提交历史里
+  const payload = sealJson(doc, ADMIN_STORE_PATH);
   if (USE_FILE_STORE) {
     await writeFile(FILE_PATH, payload, 'utf8');
     cache = { doc, sha: null, at: Date.now() };

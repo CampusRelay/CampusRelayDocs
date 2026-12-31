@@ -8,6 +8,7 @@ import {
   verifySessionToken,
 } from '@/lib/admin-crypto';
 import { ALL_PERMISSIONS, hasPermission, type AdminRole } from '@/lib/admin-permissions';
+import { lockRemainingSeconds, noteFailure, noteSuccess } from '@/lib/login-limiter';
 import { findAdmin, loadAdmins, type AdminAccount } from '@/lib/admin-store';
 
 const MAX_AGE = 60 * 60 * 24 * 7;
@@ -43,45 +44,10 @@ export function bootstrapEnabled(): boolean {
 
 /* ------------------------------ 登录限流 ------------------------------ */
 
-interface Attempt {
-  failures: number;
-  windowStartedAt: number;
-  lockedUntil: number;
-}
-
-const WINDOW_MS = 15 * 60 * 1000;
-const LOCK_MS = 15 * 60 * 1000;
-const MAX_FAILURES_PER_ACCOUNT = 5;
-const MAX_FAILURES_PER_IP = 20;
-
-const attempts = new Map<string, Attempt>();
-
-function attemptOf(key: string): Attempt | undefined {
-  const item = attempts.get(key);
-  if (item && item.lockedUntil <= Date.now() && Date.now() - item.windowStartedAt > WINDOW_MS) {
-    attempts.delete(key);
-    return undefined;
-  }
-  return item;
-}
-
-export function lockRemainingSeconds(key: string): number {
-  const item = attemptOf(key);
-  if (!item || item.lockedUntil <= Date.now()) return 0;
-  return Math.ceil((item.lockedUntil - Date.now()) / 1000);
-}
-
-function recordFailure(key: string, limit: number): void {
-  const now = Date.now();
-  const item = attemptOf(key) || { failures: 0, windowStartedAt: now, lockedUntil: 0 };
-  item.failures += 1;
-  if (item.failures >= limit) item.lockedUntil = now + LOCK_MS;
-  attempts.set(key, item);
-}
-
-function clearFailures(key: string): void {
-  attempts.delete(key);
-}
+/**
+ * 限流状态放在 lib/login-limiter.ts：内存 + 磁盘持久化，并且同时按
+ * 「账号 + IP」「账号（跨 IP）」「IP」三个维度计数，服务重启不会清零。
+ */
 
 export async function clientIp(): Promise<string> {
   try {
@@ -106,6 +72,10 @@ export interface LoginFailure {
   status: number;
   error: string;
   retryAfter?: number;
+  /** 账号 + IP 维度的累计失败次数，登录接口据此决定是否留审计。 */
+  failures?: number;
+  /** 这次失败是否让账号刚好进入锁定状态（只记一次 login.blocked）。 */
+  justLocked?: boolean;
 }
 
 /** 环境变量密码比较：两侧都做 HMAC 后比较，长度恒定。 */
@@ -120,11 +90,16 @@ export async function login(username: string, password: string, ip: string): Pro
   const name = username.trim().toLowerCase();
   if (!name || !password) return { ok: false, status: 400, error: '请输入账号和密码' };
 
-  const ipKey = 'ip:' + ip;
-  const accountKey = 'acct:' + name + '@' + ip;
-  const remaining = Math.max(lockRemainingSeconds(ipKey), lockRemainingSeconds(accountKey));
+  const attemptKeys = { account: name, ip };
+  const remaining = await lockRemainingSeconds(attemptKeys);
   if (remaining > 0) {
-    return { ok: false, status: 429, error: `尝试次数过多，请 ${Math.ceil(remaining / 60)} 分钟后重试`, retryAfter: remaining };
+    return {
+      ok: false,
+      status: 429,
+      error: `尝试次数过多，请 ${Math.ceil(remaining / 60)} 分钟后重试`,
+      retryAfter: remaining,
+      justLocked: false,
+    };
   }
 
   const { doc } = await loadAdmins();
@@ -142,12 +117,22 @@ export async function login(username: string, password: string, ip: string): Pro
   }
 
   if (!matched) {
-    recordFailure(accountKey, MAX_FAILURES_PER_ACCOUNT);
-    recordFailure(ipKey, MAX_FAILURES_PER_IP);
-    return { ok: false, status: 401, error: '账号或密码不正确' };
+    const outcome = await noteFailure(attemptKeys);
+    if (outcome.locked) {
+      return {
+        ok: false,
+        status: 429,
+        error: `尝试次数过多，请 ${Math.ceil(outcome.retryAfter / 60)} 分钟后重试`,
+        retryAfter: outcome.retryAfter,
+        failures: outcome.failures,
+        justLocked: outcome.justLocked,
+      };
+    }
+    return { ok: false, status: 401, error: '账号或密码不正确', failures: outcome.failures, justLocked: outcome.justLocked };
   }
 
-  clearFailures(accountKey);
+  // 成功后清掉本账号的失败记录，并从 IP 维度里扣掉本账号贡献的次数
+  await noteSuccess(attemptKeys);
 
   const identity: AdminIdentity = usingBootstrap
     ? { username: name, displayName: '临时最高管理员', role: 'super', permissions: [...ALL_PERMISSIONS], bootstrap: true }

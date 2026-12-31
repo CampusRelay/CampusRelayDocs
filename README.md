@@ -42,8 +42,10 @@ npm run start        # 本地运行生产构建
 | `DOCS_GITHUB_TOKEN` | 保存文档、读写管理员账号时提交 GitHub 的令牌（也用于触发部署 workflow） |
 | `DOCS_GITHUB_REPO` | 文档仓库，默认 `CampusRelay/CampusRelayDocs` |
 | `DOCS_GITHUB_BRANCH` | 提交分支，默认 `main` |
-| `DOCS_ADMIN_STORE` | 账号存储后端，留空或 `github`（默认，写仓库文件 `data/admins.json`）；本地调试可设为 `file` |
+| `DOCS_ADMIN_STORE` | 账号存储后端，留空或 `github`（默认，写仓库文件 `data/admins.json`，**内容为密文**）；本地调试可设为 `file` |
 | `DOCS_ADMIN_STORE_PATH` | 仅 `DOCS_ADMIN_STORE=file` 时的本地文件路径，默认 `data/admins.json` |
+| `DOCS_STORE_KEY` | 仓库内敏感数据的 AES-256-GCM 密钥（base64 的 32 字节随机串）；留空时从 `DOCS_SESSION_SECRET` 派生 |
+| `DOCS_RATE_LIMIT_PATH` | 登录失败计数的落盘路径，默认 `.cache/login-attempts.json` |
 
 ## 管理后台与管理员权限
 
@@ -73,11 +75,11 @@ npm run start        # 本地运行生产构建
 
 ### 账号与密码安全
 
-- 密码使用 Node 内置 `scrypt`（N=16384、r=8、p=1、64 字节输出，每账号独立随机 salt）加盐哈希，仓库文件里只保存 `scrypt$N$r$p$salt$hash`，不保存明文。
+- 密码使用 Node 内置 `scrypt`（N=16384、r=8、p=1、64 字节输出，每账号独立随机 salt）加盐哈希，且 **整份 `data/admins.json` 在提交前用 AES-256-GCM 加密**，公开仓库里只有密文，没有可直接离线爆破的哈希。
 - 密码策略：至少 10 位，必须同时包含字母和数字，不允许空格。
 - 会话令牌为 `v2.<payload>.<HMAC-SHA256>`，payload 含账号、`sessionVersion` 与过期时间；改密码、停用账号都会让 `sessionVersion` 自增，旧会话 **立即失效**。
 - 生产环境 Cookie 名为 `__Host-campusrelay_docs_admin`，`Secure` + `SameSite=Strict` + `Path=/`、不带 `Domain`，前端脚本无法读取。
-- 登录限流：同一 IP 连续失败 20 次、或同一 IP + 账号失败 5 次，锁定 15 分钟并返回 `429`；账号不存在时同样执行一次哈希，避免通过响应时间枚举账号。
+- 登录限流按三个维度同时计数，任何一维触发都返回 `429` 并锁定 15 分钟：同一 IP + 账号 5 次、同一账号跨 IP 10 次、同一 IP 打不同账号 20 次。计数落盘到 `.cache/login-attempts.json`，服务重启 / 重新部署不会清零；登录成功时清掉本账号的失败记录，并从 IP 维度里扣掉本账号贡献的次数，避免同一出口 IP 的历史失败连累无辜账号。
 - 账号不存在时返回的错误与密码错误一致，不泄露账号是否存在。
 
 ### 首次启用（bootstrap）
@@ -89,7 +91,7 @@ npm run start        # 本地运行生产构建
 
 ### 账号数据存在哪
 
-管理员账号存放在仓库文件 `data/admins.json`（`{ version: 1, admins: [...] }`），通过 GitHub Contents API 读写并带 SHA 乐观锁，所以：
+管理员账号存放在仓库文件 `data/admins.json`，通过 GitHub Contents API 读写并带 SHA 乐观锁。文件内容是密文包装（`{ format: "sealed-v1", iv, tag, data }`，AES-256-GCM + 环境变量密钥），公开仓库和提交历史里都看不到账号哈希明文；旧版本留下的明文文件仍能读取，下一次写入会自动转成密文：
 
 - 每次创建 / 改权限 / 停用都会在文档仓库产生一次提交，随后按正常部署流程上线。
 - 两台机器同时修改时，后提交的一方会收到「管理员配置已被其他会话更新，请刷新后重试」，不会互相覆盖。

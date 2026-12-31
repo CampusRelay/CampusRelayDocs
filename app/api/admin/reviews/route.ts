@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
 import { getAdminIdentity, requirePermission, type AdminIdentity } from '@/lib/admin-auth';
 import { hasPermission } from '@/lib/admin-permissions';
-import { deleteDoc, getDoc, normalizeDocPath, saveDoc } from '@/lib/github-docs';
+import { commitFiles, deleteDoc, DocCommitConflictError, getDoc, normalizeDocPath, saveDoc } from '@/lib/github-docs';
 import {
   findReview,
   loadReviews,
   newReviewId,
   publicReview,
+  REVIEW_STORE_PATH,
+  reviewsStoreIsFile,
   saveReviews,
+  serializeReviews,
   type ReviewAction,
   type ReviewItem,
 } from '@/lib/review-store';
@@ -150,26 +153,59 @@ export async function PATCH(request: Request) {
 
       const current = await fetchCurrent(item.path);
 
+      // 提交之后再核对一次：作者提交时记录的 baseSha 与仓库当前 sha 不一致，
+      // 说明这期间有人改过同一篇文档，直接写入会把别人的修改静默覆盖掉。
+      if (item.baseSha && current && current.sha !== item.baseSha) {
+        return fail('这篇文档在你提交之后又被别人修改过，请让作者基于最新版本重新提交，不要直接通过', 409);
+      }
+
+      let docChange: { path: string; content: string | null } | null = null;
+
       if (item.action === 'delete') {
-        if (current) await deleteDoc(item.path, current.sha);
+        if (!current) return fail('这篇文档已经不在仓库里了，直接驳回即可', 409);
+        docChange = { path: item.path, content: null };
         item.resultSha = null;
       } else if (item.action === 'create') {
         if (current) return fail('目标路径已经有同名文档，请驳回后让作者修改，或改用修改提交', 409);
-        item.resultSha = await saveDoc(item.path, item.content);
+        docChange = { path: item.path, content: item.content };
       } else {
         if (!current) return fail('这篇文档在仓库里已经不存在了，请驳回这条提交', 409);
-        if (current.content === item.content) {
-          item.resultSha = current.sha;
-        } else {
-          item.resultSha = await saveDoc(item.path, item.content, current.sha);
-        }
+        if (current.content !== item.content) docChange = { path: item.path, content: item.content };
       }
 
       item.status = 'approved';
-    } else {
-      item.status = 'rejected';
+      item.reviewedBy = reviewer.username;
+      item.reviewedName = reviewer.displayName;
+      item.reviewedAt = now;
+      if (note) item.note = note;
+
+      const message = `docs(review): ${decision} ${item.path} by ${reviewer.username}`;
+
+      if (reviewsStoreIsFile()) {
+        // 本地调试：文档仍然走 GitHub，审核队列在本地文件，做不到同一提交
+        if (docChange) {
+          if (docChange.content === null) {
+            const latest = await fetchCurrent(item.path);
+            if (latest) await deleteDoc(item.path, latest.sha);
+          } else {
+            item.resultSha = await saveDoc(item.path, docChange.content, current?.sha);
+          }
+        } else if (current) {
+          item.resultSha = current.sha;
+        }
+        await saveReviews(doc, sha, message);
+      } else {
+        // 文档内容 + 审核状态放进同一个提交：要么都写入，要么都不写入
+        const changes = [...(docChange ? [docChange] : []), { path: REVIEW_STORE_PATH, content: serializeReviews(doc) }];
+        const result = await commitFiles(changes, message);
+        if (docChange) item.resultSha = item.action === 'delete' ? null : result.blobs[docChange.path] ?? null;
+        else if (current) item.resultSha = current.sha;
+      }
+
+      return NextResponse.json({ ok: true, review: publicReview(item) });
     }
 
+    item.status = 'rejected';
     item.reviewedBy = reviewer.username;
     item.reviewedName = reviewer.displayName;
     item.reviewedAt = now;
@@ -178,6 +214,7 @@ export async function PATCH(request: Request) {
     await saveReviews(doc, sha, `docs(review): ${decision} ${item.path} by ${reviewer.username}`);
     return NextResponse.json({ ok: true, review: publicReview(item) });
   } catch (error) {
+    if (error instanceof DocCommitConflictError) return fail(error.message, 409);
     return fail(error instanceof Error ? error.message : '审核处理失败', 502);
   }
 }

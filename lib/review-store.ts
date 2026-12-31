@@ -115,8 +115,17 @@ export async function loadReviews(): Promise<{ doc: ReviewDocument; sha: string 
   return { doc, sha: typeof data.sha === 'string' ? data.sha : null };
 }
 
+export function serializeReviews(doc: ReviewDocument): string {
+  return JSON.stringify(doc, null, 2) + '\n';
+}
+
+/** 本地调试（DOCS_ADMIN_STORE=file）时审核队列写本地文件，其余情况走仓库提交。 */
+export function reviewsStoreIsFile(): boolean {
+  return USE_FILE_STORE;
+}
+
 export async function saveReviews(doc: ReviewDocument, sha: string | null, message: string): Promise<string | null> {
-  const payload = JSON.stringify(doc, null, 2) + '\n';
+  const payload = serializeReviews(doc);
   if (USE_FILE_STORE) {
     await writeFile(FILE_PATH, payload, 'utf8');
     return null;

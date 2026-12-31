@@ -22,7 +22,18 @@ const MAX_FAILURES_PER_ACCOUNT_IP = 5;
 const MAX_FAILURES_PER_ACCOUNT = 10;
 const MAX_FAILURES_PER_IP = 20;
 
-const STORE_PATH = process.env.DOCS_RATE_LIMIT_PATH || '.cache/login-attempts.json';
+/**
+ * 计数文件必须放在 release 目录之外：站点每次部署都会新建
+ * `releases/<sha>` 并把 `current` 软链接指过去，旧 release 只保留 3 份，
+ * 相对路径 `.cache/` 会随旧 release 一起被删掉，等于每次部署清零。
+ */
+const DEFAULT_STORE_PATH = '/var/lib/campus-relay/docs-admin/login-attempts.json';
+const CONFIGURED_STORE_PATH = process.env.DOCS_RATE_LIMIT_PATH || DEFAULT_STORE_PATH;
+/** 默认目录不可写时的退路（例如本地 `next dev`），只保证同机进程内可用。 */
+const FALLBACK_STORE_PATH = '.cache/login-attempts.json';
+
+let STORE_PATH = CONFIGURED_STORE_PATH;
+let pathResolved = false;
 
 interface Bucket {
   failures: number;
@@ -52,10 +63,28 @@ function prune(now: number): void {
   }
 }
 
+async function resolveStorePath(): Promise<void> {
+  if (pathResolved) return;
+  pathResolved = true;
+  try {
+    await mkdir(dirname(CONFIGURED_STORE_PATH), { recursive: true, mode: 0o700 });
+    STORE_PATH = CONFIGURED_STORE_PATH;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // 本地开发 / 容器里通常没有 /var/lib 写权限，退回仓库内的 .cache
+    console.warn(
+      `[login-limiter] 无法使用 ${CONFIGURED_STORE_PATH}（${code ?? 'unknown'}），改用 ${FALLBACK_STORE_PATH}；部署环境请确保该目录存在且可写`,
+    );
+    STORE_PATH = FALLBACK_STORE_PATH;
+    await mkdir(dirname(FALLBACK_STORE_PATH), { recursive: true }).catch(() => undefined);
+  }
+}
+
 async function ensureLoaded(): Promise<void> {
   if (loaded) return;
   if (loading) return loading;
   loading = (async () => {
+    await resolveStorePath();
     try {
       const text = await readFile(STORE_PATH, 'utf8');
       const parsed = JSON.parse(text) as Partial<StoreFile>;

@@ -45,7 +45,7 @@ npm run start        # 本地运行生产构建
 | `DOCS_ADMIN_STORE` | 账号存储后端，留空或 `github`（默认，写仓库文件 `data/admins.json`，**内容为密文**）；本地调试可设为 `file` |
 | `DOCS_ADMIN_STORE_PATH` | 仅 `DOCS_ADMIN_STORE=file` 时的本地文件路径，默认 `data/admins.json` |
 | `DOCS_STORE_KEY` | 仓库内敏感数据的 AES-256-GCM 密钥（base64 的 32 字节随机串）；留空时从 `DOCS_SESSION_SECRET` 派生 |
-| `DOCS_RATE_LIMIT_PATH` | 登录失败计数的落盘路径，默认 `.cache/login-attempts.json` |
+| `DOCS_RATE_LIMIT_PATH` | 登录失败计数的落盘路径，默认 `/var/lib/campus-relay/docs-admin/login-attempts.json`（**必须在 release 目录之外**，否则每次部署换 release 就清零）；该目录不可写时退回仓库内 `.cache/login-attempts.json` 并打一条告警 |
 
 ## 管理后台与管理员权限
 

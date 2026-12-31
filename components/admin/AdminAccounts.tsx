@@ -8,7 +8,7 @@ type AdminRow = {
   status: 'active' | 'disabled'; createdAt: string; createdBy: string; self: boolean; manageable: boolean;
 };
 
-const emptyForm = { username: '', displayName: '', password: '', role: 'admin' as Role, permissions: ['docs.edit'] as string[] };
+const emptyForm = { username: '', displayName: '', password: '', role: 'admin' as Role, permissions: ['docs.edit', 'docs.rollback'] as string[] };
 
 export default function AdminAccounts({ mine, canGrant, meUsername, onClose }: { mine: string[]; canGrant: boolean; meUsername: string; onClose: () => void }) {
   const [catalog, setCatalog] = useState<Permission[]>([]);

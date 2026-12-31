@@ -46,9 +46,9 @@ export async function getDoc(path: string): Promise<DocFile> {
   const data = await github('/repos/' + REPO + '/contents/' + encodePath(safe) + '?ref=' + BRANCH);
   return { path: safe, content: Buffer.from(data.content || '', 'base64').toString('utf8'), sha: data.sha };
 }
-export async function saveDoc(path: string, content: string, sha?: string) {
+export async function saveDoc(path: string, content: string, sha?: string, message?: string) {
   const safe = normalizeDocPath(path);
-  const response = await github('/repos/' + REPO + '/contents/' + encodePath(safe), { method: 'PUT', body: JSON.stringify({ message: 'docs: update ' + safe, content: Buffer.from(content, 'utf8').toString('base64'), branch: BRANCH, ...(sha ? { sha } : {}) }) });
+  const response = await github('/repos/' + REPO + '/contents/' + encodePath(safe), { method: 'PUT', body: JSON.stringify({ message: message || 'docs: update ' + safe, content: Buffer.from(content, 'utf8').toString('base64'), branch: BRANCH, ...(sha ? { sha } : {}) }) });
   return response.content.sha as string;
 }
 export async function deleteDoc(path: string, sha: string) {

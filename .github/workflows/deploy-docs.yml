@@ -3,6 +3,10 @@ name: Trigger Docs Deploy
 on:
   push:
     branches: [main]
+    # 后台写入 data/（账号、审核队列）不改变站点内容，不必重新部署
+    paths-ignore:
+      - 'data/**'
+      - '.cache/**'
   workflow_dispatch:
 
 permissions:

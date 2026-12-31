@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAdminIdentity, requirePermission, type AdminIdentity } from '@/lib/admin-auth';
 import { hasPermission } from '@/lib/admin-permissions';
-import { commitFiles, deleteDoc, DocCommitConflictError, getDoc, normalizeDocPath, saveDoc } from '@/lib/github-docs';
+import { commitFiles, deleteDoc, DocCommitConflictError, getBranchHeadSha, getDoc, normalizeDocPath, saveDoc } from '@/lib/github-docs';
 import {
   findReview,
   loadReviews,
@@ -138,6 +138,9 @@ export async function PATCH(request: Request) {
   if (!decision) return fail('decision 只能是 approved 或 rejected');
 
   try {
+    // 先记住读取基线时的分支 HEAD：文档 sha 校验和最终提交都以它为前置条件，
+    // 期间有人推了新提交就整体失败，不会用旧内容覆盖别人的修改。
+    const baselineHead = await getBranchHeadSha();
     const { doc, sha } = await loadReviews();
     const item = findReview(doc, id);
     if (!item) return fail('审核记录不存在', 404);
@@ -197,7 +200,7 @@ export async function PATCH(request: Request) {
       } else {
         // 文档内容 + 审核状态放进同一个提交：要么都写入，要么都不写入
         const changes = [...(docChange ? [docChange] : []), { path: REVIEW_STORE_PATH, content: serializeReviews(doc) }];
-        const result = await commitFiles(changes, message);
+        const result = await commitFiles(changes, message, { expectedHeadSha: baselineHead });
         if (docChange) item.resultSha = item.action === 'delete' ? null : result.blobs[docChange.path] ?? null;
         else if (current) item.resultSha = current.sha;
       }

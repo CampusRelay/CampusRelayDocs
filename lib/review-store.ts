@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { openJson, sealJson } from './secret-box';
 
 export type ReviewAction = 'update' | 'create' | 'delete';
 export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
@@ -31,6 +32,12 @@ export interface ReviewDocument {
 
 /** 待审核记录与管理员账号放在同一个仓库目录下，方便一起审计。 */
 export const REVIEW_STORE_PATH = 'data/reviews.json';
+
+/**
+ * 待审核草稿里带着未发布的文档正文、作者与审核意见，公开仓库里同样只存密文。
+ * 历史明文照旧可读，下一次写入自动转成密文。
+ */
+const SEAL_AAD = 'reviews';
 
 const REPO = process.env.DOCS_GITHUB_REPO || 'CampusRelay/CampusRelayDocs';
 const BRANCH = process.env.DOCS_GITHUB_BRANCH || 'main';
@@ -101,7 +108,7 @@ export async function loadReviews(): Promise<{ doc: ReviewDocument; sha: string 
   if (USE_FILE_STORE) {
     try {
       const text = await readFile(FILE_PATH, 'utf8');
-      return { doc: normalizeDocument(JSON.parse(text)), sha: null };
+      return { doc: normalizeDocument(openJson(text, SEAL_AAD)), sha: null };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return { doc: emptyDocument(), sha: null };
@@ -111,12 +118,14 @@ export async function loadReviews(): Promise<{ doc: ReviewDocument; sha: string 
   if (response.status === 404) return { doc: emptyDocument(), sha: null };
   if (!response.ok) throw new Error('GitHub API ' + response.status + ': ' + (await response.text()).slice(0, 200));
   const data = await response.json();
-  const doc = normalizeDocument(JSON.parse(Buffer.from(String(data.content || ''), 'base64').toString('utf8')));
+  const raw = Buffer.from(String(data.content || ''), 'base64').toString('utf8');
+  const doc = normalizeDocument(openJson(raw, SEAL_AAD));
   return { doc, sha: typeof data.sha === 'string' ? data.sha : null };
 }
 
 export function serializeReviews(doc: ReviewDocument): string {
-  return JSON.stringify(doc, null, 2) + '\n';
+  // 整份审核队列用 AES-256-GCM 封装；缺少密钥时直接抛错，不退回明文
+  return sealJson(doc, SEAL_AAD);
 }
 
 /** 本地调试（DOCS_ADMIN_STORE=file）时审核队列写本地文件，其余情况走仓库提交。 */

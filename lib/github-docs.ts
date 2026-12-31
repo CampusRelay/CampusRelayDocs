@@ -66,21 +66,32 @@ export class DocCommitConflictError extends Error {
   }
 }
 
+/** 当前文档分支（默认 main）的 HEAD sha，用作并发校验的前置条件。 */
+export async function getBranchHeadSha(): Promise<string> {
+  const ref = await github('/repos/' + REPO + '/git/ref/heads/' + BRANCH);
+  return String(ref.object.sha);
+}
+
 /**
  * 用 Git Data API 把多个文件放进同一个提交：要么全部生效，要么全部不生效。
  * 审核通过时「写入文档」和「更新审核状态」就靠它保证一致。
  *
- * 分支更新使用非强制推送（force=false），如果这期间有人往分支提交过，
- * GitHub 会拒绝这次更新并抛 DocCommitConflictError，不会静默覆盖别人的提交。
+ * 父提交必须由调用方传入 `expectedHeadSha`——也就是「读取文档与审核队列时的那个 HEAD」。
+ * 这里不再自己重新读 HEAD，否则校验用的是旧 sha、建树用的是新 HEAD，
+ * 中间别人的提交会被静默覆盖。以 expectedHeadSha 为父提交 + force=false：
+ * 只要期间有人推了新提交，GitHub 就会拒绝这次更新并抛 DocCommitConflictError。
  */
 export async function commitFiles(
   changes: CommitChange[],
   message: string,
+  options: { expectedHeadSha: string },
 ): Promise<{ commitSha: string; blobs: Record<string, string | null> }> {
   if (!changes.length) throw new Error('没有需要提交的改动');
+  const expectedHeadSha = options?.expectedHeadSha;
+  if (!expectedHeadSha) throw new Error('commitFiles 需要 expectedHeadSha：请用读取基线时的分支 HEAD');
 
-  const ref = await github('/repos/' + REPO + '/git/ref/heads/' + BRANCH);
-  const headSha: string = ref.object.sha;
+  const headSha = await getBranchHeadSha();
+  if (headSha !== expectedHeadSha) throw new DocCommitConflictError();
   const headCommit = await github('/repos/' + REPO + '/git/commits/' + headSha);
   const baseTree: string = headCommit.tree.sha;
 

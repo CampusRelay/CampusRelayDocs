@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { openJson, sealJson } from './secret-box';
 
 export type AuditStatus = 'ok' | 'fail';
 
@@ -28,6 +29,13 @@ export interface AuditDocument {
 
 /** 审计日志与账号、审核队列放在同一个 data 目录，方便一起备份和检索。 */
 export const AUDIT_STORE_PATH = 'data/audit.json';
+
+/**
+ * 审计内容（账号名、操作对象、审核备注）同样是敏感数据：`admin-data` 分支也
+ * 在公开仓库里，任何人都能直接读。整份文件与账号、审核队列一样加密，
+ * `audit.view` 只是后台 API 的权限，不是仓库读权限。
+ */
+const SEAL_AAD = 'audit';
 
 /** 只保留最近若干条，仓库里的 JSON 不会无限增长。 */
 const MAX_ENTRIES = 500;
@@ -127,7 +135,7 @@ export async function loadAudit(): Promise<{ doc: AuditDocument; sha: string | n
   if (USE_FILE_STORE) {
     try {
       const text = await readFile(FILE_PATH, 'utf8');
-      return { doc: normalizeDocument(JSON.parse(text)), sha: null };
+      return { doc: normalizeDocument(openJson(text, SEAL_AAD)), sha: null };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return { doc: emptyDocument(), sha: null };
@@ -137,12 +145,14 @@ export async function loadAudit(): Promise<{ doc: AuditDocument; sha: string | n
   if (response.status === 404) return { doc: emptyDocument(), sha: null };
   if (!response.ok) throw new Error('GitHub API ' + response.status + ': ' + (await response.text()).slice(0, 200));
   const data = await response.json();
-  const doc = normalizeDocument(JSON.parse(Buffer.from(String(data.content || ''), 'base64').toString('utf8')));
+  const raw = Buffer.from(String(data.content || ''), 'base64').toString('utf8');
+  const doc = normalizeDocument(openJson(raw, SEAL_AAD));
   return { doc, sha: typeof data.sha === 'string' ? data.sha : null };
 }
 
 async function saveAudit(doc: AuditDocument, sha: string | null, message: string): Promise<string | null> {
-  const payload = JSON.stringify(doc, null, 2) + '\n';
+  // 缺密钥时这里会抛错，recordAudit 会吞掉异常（审计是旁路），不会退回明文
+  const payload = sealJson(doc, SEAL_AAD);
   if (USE_FILE_STORE) {
     await writeFile(FILE_PATH, payload, 'utf8');
     return null;

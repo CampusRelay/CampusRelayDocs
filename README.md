@@ -45,6 +45,12 @@ npm run start        # 本地运行生产构建
 | `DOCS_ADMIN_STORE` | 账号存储后端，留空或 `github`（默认，写仓库文件 `data/admins.json`，**内容为密文**）；本地调试可设为 `file` |
 | `DOCS_ADMIN_STORE_PATH` | 仅 `DOCS_ADMIN_STORE=file` 时的本地文件路径，默认 `data/admins.json` |
 | `DOCS_STORE_KEY` | 仓库内敏感数据的 AES-256-GCM 密钥（base64 的 32 字节随机串）；留空时从 `DOCS_SESSION_SECRET` 派生 |
+| `DOCS_OAUTH_CLIENT_ID` | CampusRelay 主站分配的 OAuth 客户端 ID；留空即不开启主站登录（登录页不显示入口） |
+| `DOCS_OAUTH_CLIENT_SECRET` | 机密客户端的 secret；不配则按 public client + PKCE 走 |
+| `DOCS_OAUTH_ISSUER` | 主站地址，默认 `https://cr.orlyn.top` |
+| `DOCS_OAUTH_SCOPE` | 申请的 scope，默认 `openid profile.read` |
+| `DOCS_OAUTH_REDIRECT_URI` | 固定回跳地址，默认按请求 Host 推导为 `https://<站点域名>/api/admin/oauth/callback`；配了必须与主站登记的完全一致 |
+| `DOCS_PUBLIC_URL` | 站点对外地址，默认按反代带来的 `X-Forwarded-Host/Proto` 推导 |
 | `DOCS_RATE_LIMIT_PATH` | 登录失败计数的落盘路径，默认 `/var/lib/campus-relay/docs-admin/login-attempts.json`（**必须在 release 目录之外**，否则每次部署换 release 就清零）；该目录不可写时退回仓库内 `.cache/login-attempts.json` 并打一条告警 |
 
 ## 管理后台与管理员权限
@@ -130,6 +136,47 @@ npm run start        # 本地运行生产构建
 - 登录限流按三个维度同时计数，任何一维触发都返回 `429` 并锁定 15 分钟：同一 IP + 账号 5 次、同一账号跨 IP 10 次、同一 IP 打不同账号 20 次。计数落盘到 `.cache/login-attempts.json`，服务重启 / 重新部署不会清零；登录成功时清掉本账号的失败记录，并从 IP 维度里扣掉本账号贡献的次数，避免同一出口 IP 的历史失败连累无辜账号。
 - 账号不存在时返回的错误与密码错误一致，不泄露账号是否存在。
 - 改角色（如普通成员升为普通管理员）不会踢会话，但权限按新角色 **即时重算**，仍在登录的页面刷新后即生效。
+
+### 主站登录（OAuth 单点登录）
+
+文档站可以作为 OAuth 客户端，直接让 CampusRelay 主站（`cr.orlyn.top`）来证明「你是谁」，不用再记一套文档站密码。
+
+**流程**：登录页点「使用 CampusRelay 主站登录」→ 跳到主站 `/oauth/authorize`（授权码 + PKCE(S256)，`state` 放 HttpOnly cookie）→ 主站带 `code` 回到 `/api/admin/oauth/callback` → 服务端换令牌、读 `/oauth/userinfo` → 映射成文档站账号 → 下发本站会话 Cookie。
+
+**账号映射规则**（从严到宽，命中即止）
+
+1. 账号里已绑定的 `ssoSubject` 与主站 `sub` 相同 → 直接登录（仍要求账号是启用状态）。
+2. 存在同名 `username` 且尚未绑定 → 首次登录把 `ssoSubject` 写进账号，之后这个文档站账号只认这一个主站账号；要换绑得超级管理员操作。
+3. 主站返回 `is_platform_admin: true` 且没有同名账号 → 自动创建一个超级管理员账号（`passwordHash` 为空，只能走主站登录）。
+4. 其余一律拒绝：主站的学校角色不等于文档站权限，学校管理员想发文得先让站长在「成员」里加同名账号。
+
+**在主站侧登记客户端**（由主站平台管理员完成）
+
+```bash
+# 1) 拿域名校验 token（docs.orlyn.top 是自有域名，也可以让最高管理员 skip_domain_check 跳过）
+curl -X POST https://cr.orlyn.top/oauth/domain-token \
+  -H "Authorization: Bearer <平台管理员 access token>" \
+  -H "Content-Type: application/json" \
+  -d '{"domain":"docs.orlyn.top"}'
+
+# 2) 把返回的 token 放到 https://docs.orlyn.top/.well-known/campusrelay-oauth-verify.txt
+#    （放到仓库 public/.well-known/ 下即可随站点一起发布）
+
+# 3) 登记客户端
+curl -X POST https://cr.orlyn.top/oauth/clients \
+  -H "Authorization: Bearer <平台管理员 access token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"CampusRelay Docs 管理后台","client_type":"confidential","redirect_uris":["https://docs.orlyn.top/api/admin/oauth/callback"],"allowed_scopes":["openid","profile.read"],"description":"文档站后台单点登录"}'
+```
+
+返回的 `client_id` / `client_secret` 填进本站的 `DOCS_OAUTH_CLIENT_ID` / `DOCS_OAUTH_CLIENT_SECRET`，再重启服务即可；不配 secret 也能用（public client，强制 PKCE），但生产建议用机密客户端。
+
+**安全取舍**
+
+- 回跳地址必须与登记值逐字符一致，主站侧不匹配直接报错、不做任何跳转。
+- `state` 只存在 HttpOnly + `SameSite=Lax` 的临时 cookie 里，10 分钟有效，用过即清；不匹配就拒绝。
+- SSO 登录同样写审计（`login.sso`），带主站账号名、学校名、是否自动建号。
+- 密码登录保留不变：主站不可用、或账号绑了独立密码时仍能登录。
 
 ### 首次启用（bootstrap）
 

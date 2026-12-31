@@ -11,6 +11,8 @@ export interface AdminAccount {
   status: 'active' | 'disabled';
   /** 每次改密码 +1，用于一键踢掉旧会话。 */
   sessionVersion: number;
+  /** 绑定的 CampusRelay 主站账号（OAuth `sub`）；只有绑过的账号才能走主站登录。 */
+  ssoSubject?: string;
   createdAt: string;
   createdBy: string;
   updatedAt: string;
@@ -79,6 +81,7 @@ function normalizeDocument(raw: unknown): AdminDocument {
         passwordHash: String(item.passwordHash || ''),
         status: item.status === 'disabled' ? 'disabled' : 'active',
         sessionVersion: Number.isFinite(item.sessionVersion) ? Number(item.sessionVersion) : 1,
+        ...(typeof item.ssoSubject === 'string' && item.ssoSubject ? { ssoSubject: item.ssoSubject } : {}),
         createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
         createdBy: typeof item.createdBy === 'string' ? item.createdBy : 'system',
         updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),

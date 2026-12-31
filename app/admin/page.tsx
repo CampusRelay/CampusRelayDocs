@@ -22,6 +22,22 @@ const snippets = [
   { label: '代码块 CodeBlock', text: '\n' + tick.repeat(3) + 'powershell\n# 在这里输入命令\n' + tick.repeat(3) + '\n' },
 ];
 const folderRank = (path: string) => { const order = ['', 'guide', 'admin', 'client', 'help']; const i = order.indexOf(path); return i === -1 ? 99 : i; };
+/** 主站登录失败时回调带回来的错误码，翻成一句人话。 */
+const SSO_ERROR_TEXT: Record<string, string> = {
+  disabled: '文档站还没有开启主站登录，请联系超级管理员',
+  state: '登录状态已过期或被中断，请重新点一次「使用主站登录」',
+  denied: '你在主站取消了这次授权',
+  token_failed: '主站没有返回可用的令牌，请稍后再试',
+  userinfo_failed: '读取主站账号信息失败，请稍后再试',
+  userinfo_invalid: '主站账号信息不完整，无法登录',
+  not_admin: '这个主站账号还不是文档站成员，请让超级管理员在「成员」里按同名账号添加',
+  already_bound: '该文档站账号已绑定另一个主站账号，需要超级管理员先解除绑定',
+  disabled_account: '这个文档站账号已被停用',
+  provision_failed: '自动创建文档站账号失败，请稍后重试',
+  bad_profile: '主站账号名无效',
+  unknown: '主站登录失败，请稍后再试或改用账号密码登录',
+};
+
 function parseHeadings(value: string): Heading[] {
   const lines = value.split(String.fromCharCode(10)); const result: Heading[] = [];
   for (let i = 0; i < lines.length; i++) { let level = 0; while (level < lines[i].length && lines[i][level] === '#') level++; if (level >= 1 && level <= 4 && lines[i][level] === ' ') result.push({ level, text: lines[i].slice(level + 1).trim(), line: i }); }
@@ -36,7 +52,7 @@ function frontmatterTitle(value: string): string {
 export default function AdminPage() {
   const [auth, setAuth] = useState<boolean | null>(null);
   const [loginName, setLoginName] = useState(''); const [password, setPassword] = useState(''); const [loginError, setLoginError] = useState('');
-  const [me, setMe] = useState<Me | null>(null); const [needsSetup, setNeedsSetup] = useState(false); const [showAccounts, setShowAccounts] = useState(false); const [showReview, setShowReview] = useState(false); const [showAudit, setShowAudit] = useState(false); const [showHistory, setShowHistory] = useState(false); const [pendingReviews, setPendingReviews] = useState(0);
+  const [me, setMe] = useState<Me | null>(null); const [needsSetup, setNeedsSetup] = useState(false); const [ssoEnabled, setSsoEnabled] = useState(false); const [showAccounts, setShowAccounts] = useState(false); const [showReview, setShowReview] = useState(false); const [showAudit, setShowAudit] = useState(false); const [showHistory, setShowHistory] = useState(false); const [pendingReviews, setPendingReviews] = useState(0);
   const [pages, setPages] = useState<DocItem[]>([]); const [folders, setFolders] = useState<DocFolder[]>([]);
   const [current, setCurrent] = useState<DocFile | null>(null); const [content, setContent] = useState('');
   const [mode, setMode] = useState<'source' | 'visual'>('source'); const [newPath, setNewPath] = useState('');
@@ -46,7 +62,15 @@ export default function AdminPage() {
   const textareaRef = useRef<HTMLTextAreaElement>(null); const editorContentRef = useRef<HTMLDivElement>(null);
   const loadPages = useCallback(async () => { const response = await fetch('/api/admin/pages'); if (response.ok) { const data = await response.json(); setPages(data.pages || []); setFolders(data.folders || []); } }, []);
   const loadPending = useCallback(async () => { const response = await fetch('/api/admin/reviews'); if (response.ok) { const data = await response.json(); setPendingReviews(typeof data.pending === 'number' ? data.pending : 0); } }, []);
-  useEffect(() => { fetch('/api/admin/session').then(r => r.json()).then(d => { setAuth(d.authenticated); setMe(d.user || null); setNeedsSetup(!!d.needsSetup); if (d.authenticated) { loadPages(); if ((d.user?.permissions || []).includes('review.approve')) loadPending(); } }).catch(() => setAuth(false)); }, [loadPages, loadPending]);
+  useEffect(() => {
+    // 主站登录跳回来时带 sso_error / sso_ok，放进登录提示里
+    const params = new URLSearchParams(window.location.search);
+    const ssoError = params.get('sso_error') || '';
+    if (ssoError) setLoginError(SSO_ERROR_TEXT[ssoError] || SSO_ERROR_TEXT.unknown);
+    if (params.get('sso_ok') === 'provisioned') setMessage('已用主站平台管理员身份自动创建文档站账号并登录');
+    if (ssoError || params.get('sso_ok')) window.history.replaceState(null, '', '/admin');
+    fetch('/api/admin/session').then(r => r.json()).then(d => { setAuth(d.authenticated); setMe(d.user || null); setNeedsSetup(!!d.needsSetup); setSsoEnabled(!!d.ssoEnabled); if (d.authenticated) { loadPages(); if ((d.user?.permissions || []).includes('review.approve')) loadPending(); } }).catch(() => setAuth(false));
+  }, [loadPages, loadPending]);
   async function login(event: React.FormEvent) {
     event.preventDefault(); setLoginError(''); const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: loginName, password }) }); const data = await response.json();
     if (!response.ok) { setLoginError(data.error || '登录失败'); return; } setPassword(''); setMe(data.user || null); setAuth(true); await loadPages(); if ((data.user?.permissions || []).includes('review.approve')) await loadPending();
@@ -107,7 +131,7 @@ export default function AdminPage() {
   const previewUrl = current ? '/docs' + current.path.slice('content/docs'.length).replace(/\.mdx$/, '').replace(/\/index$/, '') : null;
 
   if (auth === null) return <div className="docs-admin-empty">正在检查登录状态…</div>;
-  if (!auth) return (<div className="docs-admin-login-wrap"><form onSubmit={login} className="docs-admin-login"><div className="docs-admin-mark" style={{ width: 42, height: 42, borderRadius: 13, fontSize: 22 }}>C</div><h1>文档管理员登录</h1><p>CampusRelay Docs · 使用账号和密码登录，保存文档后自动发布到 docs.orlyn.top。</p>{loginError && <div className="docs-admin-error">{loginError}</div>}<input type="text" autoFocus value={loginName} onChange={e => setLoginName(e.target.value)} placeholder="管理员账号" autoComplete="username" maxLength={32} /><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="密码" autoComplete="current-password" maxLength={128} /><button type="submit">登录管理后台 →</button></form></div>);
+  if (!auth) return (<div className="docs-admin-login-wrap"><form onSubmit={login} className="docs-admin-login"><div className="docs-admin-mark" style={{ width: 42, height: 42, borderRadius: 13, fontSize: 22 }}>C</div><h1>文档管理员登录</h1><p>CampusRelay Docs · 用账号密码或 CampusRelay 主站账号登录，保存文档后自动发布到 docs.orlyn.top。</p>{loginError && <div className="docs-admin-error">{loginError}</div>}<input type="text" autoFocus value={loginName} onChange={e => setLoginName(e.target.value)} placeholder="管理员账号" autoComplete="username" maxLength={32} /><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="密码" autoComplete="current-password" maxLength={128} /><button type="submit">登录管理后台 →</button>{ssoEnabled && <><div className="docs-admin-login-divider"><span>或</span></div><a className="docs-admin-sso" href="/api/admin/oauth/start">使用 CampusRelay 主站登录</a></>}</form></div>);
   return (<div>
     <header className="docs-admin-topbar"><div className="docs-admin-brand"><span className="docs-admin-mark">C</span><div><strong>CampusRelay 文档管理</strong><small>Docs Control Center</small></div></div><div className="docs-admin-topnav">{me && <span className="docs-admin-user"><span className="docs-admin-user-name">{me.displayName}</span><span className={'docs-admin-tag ' + (me.role === 'super' ? 'super' : '')}>{meRoleLabel}</span></span>}{me && (canReview || canSubmit) && <button onClick={() => { setShowReview(true); setShowAccounts(false); setShowAudit(false); setShowHistory(false); void loadPending(); }} className="docs-admin-link" style={{ cursor: 'pointer' }}>{canReview ? '审核' : '我的提交'}{pendingReviews ? ' (' + pendingReviews + ')' : ''}</button>}{me && me.permissions.includes('admin.manage') && <button onClick={() => { setShowAccounts(true); setShowReview(false); setShowAudit(false); setShowHistory(false); }} className="docs-admin-link" style={{ cursor: 'pointer' }}>成员</button>}{me && canAudit && <button onClick={() => { setShowAudit(true); setShowAccounts(false); setShowReview(false); setShowHistory(false); }} className="docs-admin-link" style={{ cursor: 'pointer' }}>审计</button>}<span className="docs-admin-chip">系统在线</span><a className="docs-admin-link" href="https://docs.orlyn.top/docs" target="_blank">查看文档站 ↗</a><button onClick={logout} className="docs-admin-link" style={{ cursor: 'pointer' }}>退出</button></div></header>
     {needsSetup && <div className="docs-admin-setup"><strong>还没有正式管理员账号</strong>你现在使用的是环境变量里的临时最高管理员密码。请到「管理员」里创建至少一个账号（建议用户名 root），创建后临时密码立即失效。</div>}

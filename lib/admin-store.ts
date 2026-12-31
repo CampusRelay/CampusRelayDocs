@@ -1,8 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { ALL_PERMISSIONS } from '@/lib/admin-permissions';
+import { ALL_PERMISSIONS, normalizePermissions, type AdminRole } from '@/lib/admin-permissions';
 import { openJson, sealJson } from '@/lib/secret-box';
-
-export type AdminRole = 'super' | 'admin';
 
 export interface AdminAccount {
   username: string;
@@ -74,9 +72,9 @@ function normalizeDocument(raw: unknown): AdminDocument {
       .map((item) => ({
         username: String(item.username).toLowerCase(),
         displayName: typeof item.displayName === 'string' ? item.displayName : item.username,
-        role: item.role === 'super' ? 'super' : 'admin',
+        role: item.role === 'super' ? 'super' : item.role === 'member' ? 'member' : 'admin',
         permissions: Array.isArray(item.permissions)
-          ? item.permissions.filter((key): key is string => typeof key === 'string' && ALL_PERMISSIONS.includes(key))
+          ? normalizePermissions(item.permissions, item.role === 'super' ? 'super' : item.role === 'member' ? 'member' : 'admin')
           : [],
         passwordHash: String(item.passwordHash || ''),
         status: item.status === 'disabled' ? 'disabled' : 'active',

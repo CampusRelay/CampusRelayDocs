@@ -3,7 +3,7 @@ import { ADMIN_COOKIE, adminCookieOptions, getAdminIdentity, requirePermission, 
 import { createSessionToken } from '@/lib/admin-crypto';
 import { hashPassword, validatePassword } from '@/lib/admin-crypto';
 import { ADMIN_STORE_PATH, findAdmin, loadAdmins, publicAdmin, saveAdmins, type AdminDocument } from '@/lib/admin-store';
-import { ALL_PERMISSIONS, DEFAULT_ADMIN_PERMISSIONS, missingPermissions, normalizePermissions } from '@/lib/admin-permissions';
+import { ALL_PERMISSIONS, DEFAULT_ADMIN_PERMISSIONS, DEFAULT_MEMBER_PERMISSIONS, missingPermissions, normalizePermissions, roleRank, type AdminRole } from '@/lib/admin-permissions';
 
 export const runtime = 'nodejs';
 
@@ -13,9 +13,17 @@ function fail(error: string, status = 400) {
   return NextResponse.json({ error }, { status });
 }
 
-/** 普通管理员只能操作「权限不超出自己」的账号，防止反向管理更高权限的人。 */
-function canTouch(actor: AdminIdentity, targetPermissions: string[]): boolean {
+/**
+ * 能不能管理某个账号：
+ * - 超管可以管所有人；
+ * - 同级以下才能管（普通管理员管不了超管）；
+ * - 管普通成员只看等级，不需要自己有「提交修改」权限；
+ * - 管普通管理员还要求权限是对方的超集，防止反向管理权限更高的人。
+ */
+function canTouch(actor: AdminIdentity, targetRole: AdminRole, targetPermissions: string[]): boolean {
   if (actor.role === 'super') return true;
+  if (roleRank(actor.role) < roleRank(targetRole)) return false;
+  if (targetRole === 'member') return true;
   return missingPermissions(actor.permissions, targetPermissions).length === 0;
 }
 
@@ -33,7 +41,7 @@ export async function GET() {
     .map((account) => ({
       ...publicAdmin(account),
       self: account.username === actor.username,
-      manageable: canTouch(actor, account.permissions),
+      manageable: canTouch(actor, account.role, account.permissions),
     }))
     .sort((a, b) => (a.role === b.role ? a.username.localeCompare(b.username) : a.role === 'super' ? -1 : 1));
 
@@ -55,14 +63,18 @@ export async function POST(request: Request) {
   const username = String(data.username || '').trim().toLowerCase();
   const displayName = String(data.displayName || '').trim().slice(0, 40) || username;
   const password = String(data.password || '');
-  const requested = normalizePermissions(data.permissions ?? DEFAULT_ADMIN_PERMISSIONS, 'admin');
+  const wantedRole: AdminRole = data.role === 'member' ? 'member' : 'admin';
+  const requested = wantedRole === 'member'
+    ? [...DEFAULT_MEMBER_PERMISSIONS]
+    : normalizePermissions(data.permissions ?? DEFAULT_ADMIN_PERMISSIONS, 'admin');
   const permissions = actor.bootstrap ? ALL_PERMISSIONS.slice() : requested;
 
   if (!USERNAME_PATTERN.test(username)) return fail('账号需为 3–32 位小写字母、数字或 . _ -');
   const passwordError = validatePassword(password);
   if (passwordError) return fail(passwordError);
   if (!permissions.length) return fail('请至少勾选一项权限');
-  if (actor.role !== 'super') {
+  // 普通成员固定只有「提交修改」，不需要管理员自己也有该权限；普通管理员仍按权限子集校验
+  if (actor.role !== 'super' && wantedRole === 'admin') {
     const extra = missingPermissions(actor.permissions, permissions);
     if (extra.length) return fail('不能授予自己不具备的权限：' + extra.join('、'), 403);
   }
@@ -72,7 +84,7 @@ export async function POST(request: Request) {
 
   const now = new Date().toISOString();
   // 用环境变量密码创建的第一个账号接管最高管理员身份
-  const role = actor.bootstrap ? 'super' : 'admin';
+  const role: AdminRole = actor.bootstrap ? 'super' : wantedRole;
   doc.admins.push({
     username,
     displayName,
@@ -86,7 +98,7 @@ export async function POST(request: Request) {
     updatedAt: now,
   });
 
-  await commit(doc, sha, `docs(admin): create admin ${username} by ${actor.username}`);
+  await commit(doc, sha, `docs(admin): create ${role} ${username} by ${actor.username}`);
   const created = findAdmin(doc, username)!;
   const response = NextResponse.json({ ok: true, admin: publicAdmin(created) }, { status: 201 });
 
@@ -119,16 +131,23 @@ export async function PATCH(request: Request) {
   const wantsPassword = typeof data.password === 'string' && data.password.length > 0;
   const wantsStatus = data.status === 'active' || data.status === 'disabled';
   const wantsName = typeof data.displayName === 'string';
+  const wantsRole = data.role === 'admin' || data.role === 'member';
 
-  if (!wantsPermissions && !wantsPassword && !wantsStatus && !wantsName) return fail('没有需要更新的内容');
-  if (isSelf && (wantsPermissions || wantsStatus)) return fail('不能修改自己的权限或状态', 403);
-  if (!canTouch(actor, target.permissions)) return fail('不能修改权限高于自己的管理员', 403);
+  if (!wantsPermissions && !wantsPassword && !wantsStatus && !wantsName && !wantsRole) return fail('没有需要更新的内容');
+  if (isSelf && (wantsPermissions || wantsStatus || wantsRole)) return fail('不能修改自己的权限、角色或状态', 403);
+  if (!canTouch(actor, target.role, target.permissions)) return fail('不能管理等级或权限高于自己的账号', 403);
 
   let nextPermissions = target.permissions;
-  if (wantsPermissions) {
-    nextPermissions = normalizePermissions(data.permissions, 'admin');
+  if (wantsPermissions || wantsRole) {
+    if (target.role === 'member' && !wantsRole) return fail('普通成员的权限固定为「提交修改」，不需要单独配置', 403);
+    nextPermissions = normalizePermissions(
+      data.permissions ?? (wantsRole && data.role === 'admin' ? DEFAULT_ADMIN_PERMISSIONS : undefined),
+      wantsRole ? (data.role as AdminRole) : target.role,
+    );
     if (!nextPermissions.length) return fail('请至少保留一项权限');
-    if (actor.role !== 'super') {
+    const nextRole = wantsRole ? (data.role as AdminRole) : target.role;
+    // 只有把账号设成普通管理员时才校验权限子集；普通成员固定「提交修改」，不要求管理员自己也有
+    if (actor.role !== 'super' && nextRole === 'admin') {
       const extra = missingPermissions(actor.permissions, nextPermissions);
       if (extra.length) return fail('不能授予自己不具备的权限：' + extra.join('、'), 403);
     }
@@ -139,6 +158,7 @@ export async function PATCH(request: Request) {
     if (passwordError) return fail(passwordError);
   }
 
+  if (wantsRole) target.role = data.role as AdminRole;
   target.permissions = nextPermissions;
   if (wantsPassword) target.passwordHash = hashPassword(data.password);
   if (wantsStatus) target.status = data.status;
@@ -147,7 +167,7 @@ export async function PATCH(request: Request) {
   if (wantsPassword || wantsStatus) target.sessionVersion = (target.sessionVersion || 1) + 1;
   target.updatedAt = new Date().toISOString();
 
-  const action = wantsPermissions ? 'permissions' : wantsPassword ? 'password' : wantsStatus ? 'status' : 'profile';
+  const action = wantsRole ? 'role' : wantsPermissions ? 'permissions' : wantsPassword ? 'password' : wantsStatus ? 'status' : 'profile';
   await commit(doc, sha, `docs(admin): update ${target.username} (${action}) by ${actor.username}`);
 
   return NextResponse.json({ ok: true, admin: publicAdmin(target), relogin: isSelf && wantsPassword });
@@ -166,7 +186,7 @@ export async function DELETE(request: Request) {
   const target = findAdmin(doc, username);
   if (!target) return fail('管理员不存在', 404);
   if (target.role === 'super') return fail('不能删除最高管理员', 403);
-  if (!canTouch(actor, target.permissions)) return fail('不能删除权限高于自己的管理员', 403);
+  if (!canTouch(actor, target.role, target.permissions)) return fail('不能删除等级或权限高于自己的账号', 403);
 
   doc.admins = doc.admins.filter((item) => item.username !== username);
   await commit(doc, sha, `docs(admin): remove admin ${username} by ${actor.username}`);

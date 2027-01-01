@@ -5,7 +5,7 @@ type Permission = { key: string; label: string; description: string };
 type Role = 'admin' | 'member';
 type AdminRow = {
   username: string; displayName: string; role: 'super' | 'admin' | 'member'; permissions: string[];
-  status: 'active' | 'disabled'; createdAt: string; createdBy: string; self: boolean; manageable: boolean;
+  status: 'active' | 'disabled'; createdAt: string; createdBy: string; self: boolean; manageable: boolean; sso?: boolean;
 };
 
 const emptyForm = { username: '', displayName: '', password: '', role: 'admin' as Role, permissions: ['docs.edit', 'docs.rollback'] as string[] };
@@ -89,6 +89,7 @@ export default function AdminAccounts({ mine, canGrant, meUsername, onClose }: {
                   <span className="docs-admin-account-name">@{admin.username}</span>
                   <span className={'docs-admin-tag ' + (admin.role === 'super' ? 'super' : '')}>{roleLabel(admin.role)}</span>
                   {admin.status === 'disabled' && <span className="docs-admin-tag off">已停用</span>}
+                  {admin.sso && <span className="docs-admin-tag sso">已绑主站</span>}
                   {admin.self && <span className="docs-admin-tag self">当前登录</span>}
                 </div>
                 <div className="docs-admin-account-actions">
@@ -140,6 +141,7 @@ export default function AdminAccounts({ mine, canGrant, meUsername, onClose }: {
                       保存修改
                     </button>
                     <button className="docs-admin-btn" disabled={busy} onClick={() => update(admin.username, { status: admin.status === 'active' ? 'disabled' : 'active' })}>{admin.status === 'active' ? '停用账号' : '启用账号'}</button>
+                    {admin.sso && <button className="docs-admin-btn" disabled={busy} onClick={() => { if (confirm('解除「' + admin.username + '」与主站账号的绑定？解除后对方需要用账号密码重新绑定。')) void update(admin.username, { sso: false }); }}>解除主站绑定</button>}
                   </div>
                 </div>
               )}

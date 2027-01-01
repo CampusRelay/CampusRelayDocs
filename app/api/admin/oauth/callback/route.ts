@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { ADMIN_COOKIE, adminCookieOptions } from '@/lib/admin-auth';
-import { loginWithSso } from '@/lib/admin-sso';
+import { ssoGate } from '@/lib/admin-sso';
 import { exchangeCode, fetchProfile, oauthSettings, publicOrigin, SsoError } from '@/lib/oauth-client';
+import { SSO_PENDING_COOKIE, encodePending, ssoPendingCookieOptions } from '@/lib/sso-pending';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,11 +49,20 @@ export async function GET(request: Request) {
   try {
     const token = await exchangeCode(settings, { code, verifier: pending.verifier, redirectUri: pending.redirectUri });
     const profile = await fetchProfile(settings, token.access_token);
-    const result = await loginWithSso(profile);
-    if (!result.ok) return redirectTo(request, 'sso_error=' + encodeURIComponent(result.code));
+    const gate = await ssoGate(profile);
+    if (gate.kind === 'error') return redirectTo(request, 'sso_error=' + encodeURIComponent(gate.failure.code));
 
-    const response = redirectTo(request, result.created ? 'sso_ok=provisioned' : 'sso_ok=1');
-    response.cookies.set(ADMIN_COOKIE, result.token, adminCookieOptions);
+    if (gate.kind === 'bind') {
+      // 主站身份有效但还没绑定：把身份签进短时 cookie，回登录页用「账号 + 密码」绑定
+      const response = redirectTo(request, 'sso_bind=1');
+      response.cookies.set(SSO_PENDING_COOKIE, encodePending(profile), ssoPendingCookieOptions);
+      response.cookies.set(SSO_COOKIE, '', { ...adminCookieOptions, maxAge: 0 });
+      response.headers.set('Cache-Control', 'no-store');
+      return response;
+    }
+
+    const response = redirectTo(request, 'sso_ok=1');
+    response.cookies.set(ADMIN_COOKIE, gate.result.token, adminCookieOptions);
     response.cookies.set(SSO_COOKIE, '', { ...adminCookieOptions, maxAge: 0 });
     response.headers.set('Cache-Control', 'no-store');
     return response;

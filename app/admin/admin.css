@@ -35,6 +35,7 @@
 .docs-admin-tag.super { color:#ffd18a; background:rgba(232,163,48,.15); }
 .docs-admin-tag.off { color:#f19a9a; background:rgba(238,110,110,.14); }
 .docs-admin-tag.self { color:#9ce0c4; background:rgba(33,166,122,.14); }
+.docs-admin-tag.sso { color:#a9b8ff; background:rgba(110,126,245,.16); }
 .docs-admin-setup { width:min(1580px, calc(100% - 48px)); margin:18px auto -6px; border:1px solid rgba(232,163,48,.32); border-radius:14px; padding:13px 16px; color:#f3d9a8; background:rgba(232,163,48,.09); font-size:12px; line-height:1.8; }
 .docs-admin-setup strong { display:block; color:#ffd88f; margin-bottom:2px; }
 .docs-admin-accounts { display:flex; flex-direction:column; padding:24px 0 56px; }
@@ -81,3 +82,7 @@
 .docs-admin-diff-line .minus { color:#f19a9a; }
 .docs-admin-diff-line .plus { color:#9ce0c4; }
 /* ---- 操作审计 ---- */
+/* ---- 主站登录：账号密码绑定 ---- */
+.docs-admin-login .docs-admin-link { width:auto; margin:14px auto 0; display:block; border:0; background:none; color:#8fa0bb; font-size:12px; font-weight:500; padding:6px 8px; cursor:pointer; }
+.docs-admin-login .docs-admin-link:hover { color:#dbe6ff; background:none; }
+.docs-admin-login button[disabled] { opacity:.7; cursor:progress; }

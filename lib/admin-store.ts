@@ -168,5 +168,7 @@ export function publicAdmin(account: AdminAccount) {
     createdAt: account.createdAt,
     createdBy: account.createdBy,
     updatedAt: account.updatedAt,
+    /** 是否已绑定 CampusRelay 主站账号（不返回 sub 本身）。 */
+    sso: !!account.ssoSubject,
   };
 }

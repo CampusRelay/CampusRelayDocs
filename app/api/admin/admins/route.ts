@@ -143,8 +143,10 @@ export async function PATCH(request: Request) {
   const wantsStatus = data.status === 'active' || data.status === 'disabled';
   const wantsName = typeof data.displayName === 'string';
   const wantsRole = data.role === 'admin' || data.role === 'member';
+  // 解除主站绑定：sso: false
+  const wantsUnbind = data.sso === false;
 
-  if (!wantsPermissions && !wantsPassword && !wantsStatus && !wantsName && !wantsRole) return fail('没有需要更新的内容');
+  if (!wantsPermissions && !wantsPassword && !wantsStatus && !wantsName && !wantsRole && !wantsUnbind) return fail('没有需要更新的内容');
   if (isSelf && (wantsPermissions || wantsStatus || wantsRole)) return fail('不能修改自己的权限、角色或状态', 403);
   if (!canTouch(actor, target.role, target.permissions)) return fail('不能管理等级或权限高于自己的账号', 403);
 
@@ -174,17 +176,19 @@ export async function PATCH(request: Request) {
   if (wantsPassword) target.passwordHash = hashPassword(data.password);
   if (wantsStatus) target.status = data.status;
   if (wantsName) target.displayName = String(data.displayName).trim().slice(0, 40) || target.displayName;
+  if (wantsUnbind) delete target.ssoSubject;
   // 改密码或停用后，旧会话立即失效
   if (wantsPassword || wantsStatus) target.sessionVersion = (target.sessionVersion || 1) + 1;
   target.updatedAt = new Date().toISOString();
 
-  const action = wantsRole ? 'role' : wantsPermissions ? 'permissions' : wantsPassword ? 'password' : wantsStatus ? 'status' : 'profile';
+  const action = wantsRole ? 'role' : wantsPermissions ? 'permissions' : wantsPassword ? 'password' : wantsUnbind ? 'sso' : wantsStatus ? 'status' : 'profile';
   await commit(doc, sha, `docs(admin): update ${target.username} (${action}) by ${actor.username}`);
   const changes: string[] = [];
   if (wantsPermissions) changes.push('权限改为 ' + (target.permissions.join(', ') || '无'));
   if (wantsPassword) changes.push('重置密码');
   if (wantsStatus) changes.push(target.status === 'disabled' ? '停用账号' : '启用账号');
   if (wantsName) changes.push('修改显示名');
+  if (wantsUnbind) changes.push('解除主站账号绑定');
   void recordAudit({
     actor: actor.username,
     actorName: actor.displayName,

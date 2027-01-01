@@ -141,14 +141,16 @@ npm run start        # 本地运行生产构建
 
 文档站可以作为 OAuth 客户端，直接让 CampusRelay 主站（`cr.orlyn.top`）来证明「你是谁」，不用再记一套文档站密码。
 
-**流程**：登录页点「使用 CampusRelay 主站登录」→ 跳到主站 `/oauth/authorize`（授权码 + PKCE(S256)，`state` 放 HttpOnly cookie）→ 主站带 `code` 回到 `/api/admin/oauth/callback` → 服务端换令牌、读 `/oauth/userinfo` → 映射成文档站账号 → 下发本站会话 Cookie。
+**流程**：登录页点「使用 CampusRelay 主站登录」→ 跳到主站 `/oauth/authorize`（授权码 + PKCE(S256)，`state` 放 HttpOnly cookie）→ 主站带 `code` 回到 `/api/admin/oauth/callback` → 服务端换令牌、读 `/oauth/userinfo` → 找绑定的文档站账号 → 下发本站会话 Cookie。
 
-**账号映射规则**（从严到宽，命中即止）
+**账号绑定规则**
 
-1. 账号里已绑定的 `ssoSubject` 与主站 `sub` 相同 → 直接登录（仍要求账号是启用状态）。
-2. 存在同名 `username` 且尚未绑定 → 首次登录把 `ssoSubject` 写进账号，之后这个文档站账号只认这一个主站账号；要换绑得超级管理员操作。
-3. 主站返回 `is_platform_admin: true` 且没有同名账号 → 自动创建一个超级管理员账号（`passwordHash` 为空，只能走主站登录）。
-4. 其余一律拒绝：主站的学校角色不等于文档站权限，学校管理员想发文得先让站长在「成员」里加同名账号。
+1. 账号的 `ssoSubject` 与主站 `sub` 相同 → 直接登录（仍要求账号是启用状态）。
+2. 没有绑定关系 → **不自动建号，也不靠同名账号自动认领**：跳回登录页显示「绑定文档站账号」，用户输入已有的文档站账号 + 密码，校验通过后把这个账号的 `ssoSubject` 写成主站 `sub`，随后直接登录。
+3. 账号已绑到别的主站账号 → 拒绝，提示超级管理员先解除绑定。
+4. 文档站还没有这个账号 → 先让超级管理员在「成员」里创建，再回来绑定。主站的学校角色不映射成文档站权限。
+
+绑定校验与密码登录共用同一套限流（账号+IP 5 次、账号跨 IP 10 次、IP 20 次，锁 15 分钟），待绑定状态用 `DOCS_SESSION_SECRET` 做 HMAC 签名放进 10 分钟有效的 HttpOnly cookie，客户端无法伪造。
 
 **在主站侧登记客户端**（由主站平台管理员完成）
 
@@ -175,7 +177,7 @@ curl -X POST https://cr.orlyn.top/oauth/clients \
 
 - 回跳地址必须与登记值逐字符一致，主站侧不匹配直接报错、不做任何跳转。
 - `state` 只存在 HttpOnly + `SameSite=Lax` 的临时 cookie 里，10 分钟有效，用过即清；不匹配就拒绝。
-- SSO 登录同样写审计（`login.sso`），带主站账号名、学校名、是否自动建号。
+- SSO 登录同样写审计（`login.sso`），带主站账号名、学校名、是否首次绑定。
 - 密码登录保留不变：主站不可用、或账号绑了独立密码时仍能登录。
 
 ### 首次启用（bootstrap）

@@ -80,3 +80,9 @@
 .docs-admin-diff-line .minus { color:#f19a9a; }
 .docs-admin-diff-line .plus { color:#9ce0c4; }
 /* ---- 操作审计 ---- */
+
+.docs-admin-pwform { display:flex; flex-direction:column; gap:12px; max-width:420px; }
+.docs-admin-pwform label { display:flex; flex-direction:column; gap:6px; }
+.docs-admin-pwform label > span { color:#8394ae; font-size:11.5px; letter-spacing:.02em; }
+.docs-admin-pwform input { width:100%; padding:10px 12px; border:1px solid rgba(133,154,203,.2); border-radius:9px; background:#0b1422; color:#e7edff; font:inherit; font-size:13px; }
+.docs-admin-pwform input:focus { outline:none; border-color:#7788ff; box-shadow:0 0 0 3px rgba(119,136,255,.15); }

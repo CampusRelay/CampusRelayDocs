@@ -131,6 +131,12 @@ npm run start        # 本地运行生产构建
 - 账号不存在时返回的错误与密码错误一致，不泄露账号是否存在。
 - 改角色（如普通成员升为普通管理员）不会踢会话，但权限按新角色 **即时重算**，仍在登录的页面刷新后即生效。
 
+### 修改自己的密码
+
+- 后台右上角 **「改密码」** → 原密码 + 新密码 + 确认新密码，走 `POST /api/admin/password`：验原密码、用上面同一套策略校验新密码（≥10 位、字母 + 数字、无空白），成功后 `sessionVersion` 自增，**其他设备上的登录立即失效**，当前这台机器自动换发新 Cookie 保持登录。
+- 任何已登录账号都能改自己的密码，不需要 `admin.manage`；忘记密码找超级管理员在「成员」里重置。
+- 审计记一条 `admin.password`（分类「账号」）。
+
 ### 首次启用（bootstrap）
 
 1. 服务器环境变量里设置 `DOCS_SESSION_SECRET`、`DOCS_GITHUB_TOKEN`，以及临时的 `DOCS_ADMIN_USERNAME` / `DOCS_ADMIN_PASSWORD`。

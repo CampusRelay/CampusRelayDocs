@@ -193,7 +193,8 @@ export async function PATCH(request: Request) {
     actor: actor.username,
     actorName: actor.displayName,
     actorRole: actor.bootstrap ? 'super' : actor.role,
-    action: 'admin.update',
+    // 解绑单独记一类动作，方便以后查「谁解除过主站绑定」
+    action: wantsUnbind && changes.length === 1 ? 'admin.unbind_sso' : 'admin.update',
     target: target.username,
     detail: changes.join('；') || action,
     status: 'ok',

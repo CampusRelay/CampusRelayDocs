@@ -27,13 +27,15 @@ const ACTION_LABEL: Record<string, string> = {
   'admin.update': '修改账号',
   'admin.remove': '删除账号',
   'admin.password': '修改自己密码',
+  'admin.unbind_sso': '解除主站绑定',
+  'login.sso': '主站登录',
 };
 
 const GROUPS: { key: string; label: string; actions: string[] }[] = [
   { key: '', label: '全部', actions: [] },
   { key: 'docs', label: '文档', actions: ['doc.create', 'doc.publish', 'doc.delete', 'doc.restore'] },
-  { key: 'account', label: '账号', actions: ['admin.create', 'admin.update', 'admin.remove', 'admin.password'] },
-  { key: 'login', label: '登录', actions: ['login', 'login.fail', 'login.blocked', 'logout'] },
+  { key: 'account', label: '账号', actions: ['admin.create', 'admin.update', 'admin.remove', 'admin.password', 'admin.unbind_sso'] },
+  { key: 'login', label: '登录', actions: ['login', 'login.sso', 'login.fail', 'login.blocked', 'logout'] },
 ];
 
 const ROLE_LABEL: Record<string, string> = { super: '超级管理员', admin: '普通管理员' };
